@@ -1,2 +1,4 @@
-- Fixed: "Failed to load Python DLL" popping up after an update. Updates now restart Jarvis cleanly
-- Includes everything from 1.2: the sharp, smooth galaxy and core
+- Custom voices: give Jarvis any voice from Fish Audio or ElevenLabs (Settings, Voice, Custom voice, or say "set up a custom voice")
+- Test a voice before you save it, and add Jarvis's holographic effect on top if you like
+- Say "use my custom voice" or "use the normal voice" to switch any time
+- If the custom voice stops working (no credit, no internet), Jarvis tells you why and uses his British voice instead

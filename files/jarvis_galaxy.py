@@ -304,6 +304,7 @@ class Galaxy:
         d = min(1.0, max(0.5, detail))
         sw, sh = max(16, int(w * d)), max(16, int(h * d))
         gain = 255 * 1.05 * zs ** 0.35                       # stars get a little brighter as you fly closer
+        gain *= min(1.0, max(0.55, u / 2.0)) ** 0.6           # small (slow-PC) galaxies get stretched: dim to match
         cols = self.pc
         xs, ys, bb = sx * (sw / w), sy * (sh / h), b * gain
         big = self.big & (bb > 45)

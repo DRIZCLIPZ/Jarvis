@@ -5,9 +5,13 @@ when offline.
 """
 
 import asyncio
+import json
 import os
+import re
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import wave
 
 import numpy as np
@@ -16,7 +20,13 @@ VOICES = {
     "Jarvis - British AI (Ryan)":   ("en-GB-RyanNeural", True),
     "Jarvis - British AI (Thomas)": ("en-GB-ThomasNeural", True),
     "British, no effect (Ryan)":    ("en-GB-RyanNeural", False),
+    "Custom voice (Fish Audio / ElevenLabs)": ("custom", False),
     "Offline Windows voice":        (None, False),
+}
+CUSTOM_VOICE = "Custom voice (Fish Audio / ElevenLabs)"
+CUSTOM_PROVIDERS = {
+    "Fish Audio": "fish.audio: pick any voice in their library (or make your own), copy its link",
+    "ElevenLabs": "elevenlabs.io: Voices, pick a voice, copy its Voice ID",
 }
 DEFAULT_VOICE = "Jarvis - British AI (Ryan)"
 RATE = 24000
@@ -84,6 +94,88 @@ def neural_wav(text, voice_name):
     x = np.array(dec.samples, dtype=np.float32) / 32768
     x = np.concatenate([np.zeros(int(RATE * 0.05), np.float32), x])
     if fx:
+        x = ai_effect(x)
+    path = os.path.join(tempfile.gettempdir(), f"jarvis_say_{int(time.time() * 1000)}.wav")
+    _write_wav(path, x)
+    return path
+
+
+# ------------------------------------------------------------------
+# Custom voices: Fish Audio or ElevenLabs (your own key, saved only on this PC)
+# ------------------------------------------------------------------
+def parse_voice_id(provider, text):
+    """Accepts a voice's link or its bare ID.
+    Fish Audio: https://fish.audio/m/<id>/ (or /app/m/<id>) ; ElevenLabs: the 20-character Voice ID."""
+    t = (text or "").strip()
+    if provider == "Fish Audio":
+        m = re.search(r"fish\.audio/(?:[a-z-]+/)*m/([0-9a-fA-F]{16,64})", t) or re.fullmatch(r"([0-9a-fA-F]{16,64})", t)
+    else:
+        m = re.search(r"(?i:voice[_-]?id=|voices/)([A-Za-z0-9]{16,40})", t) or re.fullmatch(r"([A-Za-z0-9]{16,40})", t)
+    return m.group(1) if m else None
+
+
+class VoiceError(Exception):
+    pass
+
+
+def _post(url, headers, body, timeout=25):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers=dict(headers, **{"Content-Type": "application/json",
+                                                          "User-Agent": "Jarvis"}))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8", "replace"))
+            msg = msg.get("message") or (msg.get("detail") or {}).get("message") or str(msg)
+        except Exception:
+            msg = ""
+        raise VoiceError({401: "the voice key is wrong", 402: "the voice account is out of credit",
+                          403: "that key isn't allowed to use this voice", 404: "that voice wasn't found",
+                          422: "that voice ID looks wrong", 429: "too many voice requests, slow down"}
+                         .get(e.code, f"voice service error {e.code}") + (f" ({msg[:120]})" if msg else "")) from None
+    except (urllib.error.URLError, OSError):
+        raise VoiceError("couldn't reach the voice service (internet?)") from None
+
+
+def custom_mp3(text, cfg):
+    provider, key = cfg.get("provider", "Fish Audio"), (cfg.get("key") or "").strip()
+    vid = parse_voice_id(provider, cfg.get("voice_id", ""))
+    if not key:
+        raise VoiceError("no voice key set")
+    if not vid:
+        raise VoiceError("no voice picked")
+    if provider == "Fish Audio":
+        body = {"text": text, "reference_id": vid, "format": "mp3", "latency": "balanced",
+                "prosody": {"speed": float(cfg.get("speed", 1.0))}}
+        try:
+            return _post("https://api.fish.audio/v1/tts", {"Authorization": "Bearer " + key}, body)
+        except VoiceError as e:
+            if "out of credit" not in str(e):
+                raise
+            # no paid credit: try Fish Audio's free developer model instead
+            return _post("https://api.fish.audio/v1/tts", {"Authorization": "Bearer " + key,
+                                                            "model": "s2.1-pro-free"}, body)
+    body = {"text": text, "model_id": cfg.get("model") or "eleven_flash_v2_5",
+            "voice_settings": {"stability": 0.5, "similarity_boost": 0.8}}
+    return _post(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}?output_format=mp3_44100_128",
+                 {"xi-api-key": key, "Accept": "audio/mpeg"}, body)
+
+
+def custom_wav(text, cfg):
+    """Make a .wav of Jarvis saying `text` in your custom voice. Raises VoiceError with a friendly reason."""
+    import miniaudio
+    mp3 = custom_mp3(text, cfg)
+    try:
+        dec = miniaudio.decode(mp3, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=RATE)
+    except Exception:
+        raise VoiceError("the voice service sent back something that isn't audio") from None
+    x = np.array(dec.samples, dtype=np.float32) / 32768
+    if not len(x):
+        raise VoiceError("the voice came back empty")
+    x = np.concatenate([np.zeros(int(RATE * 0.05), np.float32), x])
+    if cfg.get("fx"):
         x = ai_effect(x)
     path = os.path.join(tempfile.gettempdir(), f"jarvis_say_{int(time.time() * 1000)}.wav")
     _write_wav(path, x)

@@ -48,13 +48,15 @@ import jarvis_dj
 import jarvis_video as jv
 import jarvis_extras as jx
 
-VERSION = "1.2.1"                       # update checker compares this
+VERSION = "1.3.0"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
-    from jarvis_voice import VOICES, DEFAULT_VOICE, neural_wav
+    from jarvis_voice import VOICES, DEFAULT_VOICE, neural_wav, custom_wav, CUSTOM_VOICE, CUSTOM_PROVIDERS, parse_voice_id
 except Exception:
     VOICES, DEFAULT_VOICE, neural_wav = {"Offline Windows voice": (None, False)}, "Offline Windows voice", None
+    custom_wav = parse_voice_id = None
+    CUSTOM_VOICE, CUSTOM_PROVIDERS = "Custom voice", {}
 
 WAKE_WORD = "jarvis"
 IS_WINDOWS = platform.system() == "Windows"
@@ -187,17 +189,50 @@ class Voice:
         self.enabled = True
         self.choice = choice if choice in VOICES else DEFAULT_VOICE
         self.offline_until = 0          # skip the online voice for a bit if the internet is down
+        self.custom = {}                # custom voice settings (Fish Audio / ElevenLabs)
+        self.custom_fail_until = 0
+        self.on_error = None            # tells the chat why the custom voice didn't work
         threading.Thread(target=self._run, daemon=True).start()
 
+    def _play(self, path):
+        import winsound
+        winsound.PlaySound(path, winsound.SND_FILENAME)      # waits until finished
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+
+    def _custom(self, text):
+        """Your custom voice. Returns True if it played; on failure says why (once) and falls back."""
+        if not (IS_WINDOWS and custom_wav) or time.time() < self.custom_fail_until:
+            return False
+        try:
+            self._play(custom_wav(text, self.custom))
+            self._last_err = None
+            return True
+        except Exception as e:
+            msg = str(e) or "unknown problem"
+            self.custom_fail_until = time.time() + (20 if "internet" in msg or "too many" in msg else 300)
+            if self.on_error and msg != getattr(self, "_last_err", None):
+                self.on_error(f"🎙 Custom voice didn't work: {msg}. Using the British voice for now.")
+            self._last_err = msg
+            return False
+
     def _neural(self, text):
-        """Try the natural British voice. Returns True if it played."""
-        if not (IS_WINDOWS and neural_wav) or VOICES[self.choice][0] is None:
+        """Try the custom voice, then the natural British voice. Returns True if it played."""
+        if VOICES.get(self.choice, (None,))[0] == "custom":
+            if self._custom(text):
+                return True
+            choice = DEFAULT_VOICE
+        else:
+            choice = self.choice
+        if not (IS_WINDOWS and neural_wav) or VOICES[choice][0] is None:
             return False
         if time.time() < self.offline_until:
             return False
         try:
             import winsound
-            path = neural_wav(text, self.choice)
+            path = neural_wav(text, choice)
             winsound.PlaySound(path, winsound.SND_FILENAME)      # waits until finished
             try:
                 os.remove(path)
@@ -651,6 +686,29 @@ class Brain:
         if re.fullmatch(r"(?:open |show )?(?:the )?updates?(?: window| page| settings)?", cmd):
             self.app.ui_q.put(("open_updates", None))
             say(f"Here are your updates, sir. You're on {jx.ver_text(VERSION)}.")
+            return True
+        if re.fullmatch(r"(?:set up |change |give (?:yourself|you|jarvis) )?(?:a |my |your )?(?:custom|new|different) voice"
+                        r"(?: settings)?|(?:set up )?fish (?:audio|ai)(?: voice)?|elevenlabs(?: voice)?", cmd):
+            self.app.ui_q.put(("custom_voice", None))
+            say("Opening the custom voice settings, sir. Paste a voice from Fish Audio or ElevenLabs.")
+            return True
+        if re.fullmatch(r"(?:use|switch to|go back to) (?:your |the |my )?(?:custom|fish audio|elevenlabs) voice", cmd):
+            cv = self.app.config.get("voice_custom") or {}
+            if not (cv.get("key") and cv.get("voice_id")):
+                self.app.ui_q.put(("custom_voice", None))
+                say("Let's set up the custom voice first, sir.")
+                return True
+            self.app.voice.choice = CUSTOM_VOICE
+            self.app.voice.custom_fail_until = 0
+            self.app.config["voice"] = CUSTOM_VOICE
+            save_config(self.app.config)
+            say("Custom voice on, sir.")
+            return True
+        if re.fullmatch(r"(?:use|switch to|go back to) (?:your |the )?(?:normal|usual|british|old|default|regular) voice", cmd):
+            self.app.voice.choice = DEFAULT_VOICE
+            self.app.config["voice"] = DEFAULT_VOICE
+            save_config(self.app.config)
+            say("Back to my usual voice, sir.")
             return True
         if re.fullmatch(r"what version (?:are you|is this|of jarvis is this|do i have)|which version(?: are you)?", cmd):
             say(f"I'm {jx.ver_text(VERSION)}, sir.")
@@ -1364,6 +1422,8 @@ class JarvisApp:
         self.memory = Memory(CONFIG_DIR)
         self.thinking = False
         self.voice = Voice(self.config.get("voice", DEFAULT_VOICE))
+        self.voice.custom = dict(self.config.get("voice_custom") or {})
+        self.voice.on_error = lambda m: self.ui_q.put(("system", m))
         self.brain = Brain(self)
         self.spotify = spot.Spotify(CONFIG_DIR, launch_app=self._launch_spotify)
         self.spotify.allow_explicit = self.config.get("allow_explicit", False)
@@ -2549,6 +2609,10 @@ class JarvisApp:
         self._dropdown(win, voice_var, VOICES.keys())
         label("The British AI voices need internet. Offline, Jarvis uses the Windows voice.",
               9, GREY, pady=(2, 0))
+        cv = self.config.get("voice_custom") or {}
+        self._button(win, "🎙  CUSTOM VOICE: " + (cv.get("provider", "").upper() + " SET UP" if cv.get("key") and cv.get("voice_id")
+                                                 else "SET UP (FISH AUDIO / ELEVENLABS)"),
+                     lambda: self._open_custom_voice(win, voice_var)).pack(fill="x", padx=20, pady=(6, 0))
 
         dj_var = tk.BooleanVar(value=self.config.get("ask_dj", True))
         tk.Checkbutton(win, text="Ask about DJ mode when Spotify opens", variable=dj_var, bg=BG, fg=WHITE,
@@ -2624,6 +2688,150 @@ class JarvisApp:
                 self._log("system", "Start with Windows: " + ("ON" if start_var.get() else "OFF"))
 
         self._button(win, "SAVE", save).pack(fill="x", padx=20, pady=(18, 0))
+
+    def _open_custom_voice(self, parent=None, voice_var=None):
+        """Give Jarvis any voice from Fish Audio or ElevenLabs (your own key)."""
+        win = tk.Toplevel(parent or self.root)
+        win.title("Custom voice")
+        win.configure(bg=BG)
+        self._fit(win, 500, 640)
+        win.transient(parent or self.root)
+        try:
+            win.iconbitmap(resource("jarvis.ico"))
+        except Exception:
+            pass
+        body = self._scroll_body(win)
+        cv = dict(self.config.get("voice_custom") or {})
+
+        def label(text, size=10, color=WHITE, bold=False, pady=(0, 0)):
+            tk.Label(body, text=text, fg=color, bg=BG, justify="left", wraplength=440,
+                     font=("Segoe UI", size, "bold" if bold else "normal")).pack(anchor="w", padx=18, pady=pady)
+
+        def entry(var, secret=False):
+            e = tk.Entry(body, textvariable=var, show="•" if secret else "", bg=PANEL, fg=WHITE, bd=0,
+                         insertbackground=CYAN, font=("Consolas", 10), highlightthickness=1,
+                         highlightbackground=CYAN_DIM, highlightcolor=CYAN)
+            e.pack(fill="x", padx=18, ipady=6)
+            return e
+
+        label("🎙  CUSTOM VOICE", 15, CYAN, True, (14, 2))
+        label("Give Jarvis any voice from Fish Audio or ElevenLabs. You need your own account there; "
+              "the key is saved only on this PC.", 9, GREY, pady=(0, 10))
+        label("Service", bold=True)
+        prov_var = tk.StringVar(value=cv.get("provider", "Fish Audio"))
+        hint = tk.Label(body, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), wraplength=440, justify="left")
+        menu = tk.OptionMenu(body, prov_var, *CUSTOM_PROVIDERS.keys())
+        menu.config(bg=PANEL, fg=WHITE, activebackground=CYAN_DIM, activeforeground=WHITE, bd=0,
+                    highlightthickness=1, highlightbackground=CYAN_DIM, font=("Segoe UI", 10), anchor="w")
+        menu["menu"].config(bg=PANEL, fg=WHITE, activebackground=CYAN, activeforeground=BG)
+        menu.pack(fill="x", padx=18)
+
+        label("API key", bold=True, pady=(12, 0))
+        key_lbl = tk.Label(body, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), wraplength=440, justify="left")
+        key_lbl.pack(anchor="w", padx=18)
+        key_var = tk.StringVar(value=cv.get("key", ""))
+        key_entry = entry(key_var, secret=True)
+        show_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(body, text="Show key", variable=show_var, bg=BG, fg=GREY, selectcolor=PANEL,
+                       activebackground=BG, activeforeground=WHITE,
+                       command=lambda: key_entry.config(show="" if show_var.get() else "•")).pack(anchor="w", padx=14)
+
+        label("Voice (paste its link or ID)", bold=True, pady=(10, 0))
+        hint.pack(anchor="w", padx=18)
+        vid_var = tk.StringVar(value=cv.get("voice_id", ""))
+        entry(vid_var)
+        fx_var = tk.BooleanVar(value=cv.get("fx", False))
+        tk.Checkbutton(body, text="Add Jarvis's holographic AI effect on top", variable=fx_var, bg=BG, fg=WHITE,
+                       selectcolor=PANEL, activebackground=BG, activeforeground=WHITE,
+                       font=("Segoe UI", 10)).pack(anchor="w", padx=14, pady=(8, 0))
+        label("Only use voices you're allowed to: your own, or ones made to be shared. "
+              "Don't copy a real person's voice without their permission.", 9, GREY, pady=(6, 0))
+        status = tk.Label(body, text="", fg=GREY, bg=BG, font=("Segoe UI", 10, "bold"), wraplength=440, justify="left")
+
+        def on_prov(*_):
+            p = prov_var.get()
+            hint.config(text=CUSTOM_PROVIDERS.get(p, ""))
+            key_lbl.config(text="fish.audio: API (top menu), then create an API key. New accounts get free credit."
+                           if p == "Fish Audio" else
+                           "elevenlabs.io: your profile, API Keys, then create a key (the free plan works).")
+        prov_var.trace_add("write", on_prov)
+        on_prov()
+
+        def gather():
+            return {"provider": prov_var.get(), "key": key_var.get().strip(),
+                    "voice_id": vid_var.get().strip(), "fx": fx_var.get()}
+
+        def check(c):
+            if not c["key"]:
+                return "Paste your API key first."
+            if not (parse_voice_id and parse_voice_id(c["provider"], c["voice_id"])):
+                return ("That voice link doesn't look right. It should look like fish.audio/m/1a2b3c..."
+                        if c["provider"] == "Fish Audio" else "That Voice ID doesn't look right (about 20 letters/numbers).")
+            return ""
+
+        def test():
+            c = gather()
+            bad = check(c)
+            if bad:
+                status.config(text=bad, fg=ORANGE)
+                return
+            status.config(text="Testing the voice…", fg=GREY)
+
+            def w():
+                try:
+                    path = custom_wav("Good evening, sir. My new voice is online. How do I sound?", c)
+                    self.ui_q.put(("voice_test", ("ok", path)))
+                except Exception as e:
+                    self.ui_q.put(("voice_test", ("bad", str(e))))
+            threading.Thread(target=w, daemon=True).start()
+
+        def on_test_result(res):
+            kind, val = res
+            if kind == "ok":
+                status.config(text="✓ It works! Press SAVE to use this voice.", fg=GOLD)
+                if IS_WINDOWS:
+                    threading.Thread(target=lambda: self.voice._play(val), daemon=True).start()
+            else:
+                status.config(text="✗ " + val[:1].upper() + val[1:], fg=ORANGE)
+        self._voice_test_cb = on_test_result
+
+        def save():
+            c = gather()
+            bad = check(c)
+            if bad:
+                status.config(text=bad, fg=ORANGE)
+                return
+            self.config["voice_custom"] = c
+            self.config["voice"] = CUSTOM_VOICE
+            self.voice.custom = dict(c)
+            self.voice.choice = CUSTOM_VOICE
+            self.voice.custom_fail_until = 0
+            self.voice._last_err = None
+            if voice_var is not None:
+                voice_var.set(CUSTOM_VOICE)
+            try:
+                save_config(self.config)
+            except Exception:
+                pass
+            win.destroy()
+            self.jarvis_says("Custom voice activated, sir. How do I sound?")
+
+        row = tk.Frame(body, bg=BG)
+        row.pack(fill="x", padx=18, pady=(14, 0))
+        self._button(row, "▶  TEST VOICE", test).pack(side="left", fill="x", expand=True)
+        self._button(row, "💾  SAVE & USE", save).pack(side="left", fill="x", expand=True, padx=(8, 0))
+        status.pack(anchor="w", padx=18, pady=(10, 0))
+        if cv.get("key"):
+            def back_to_british():
+                self.config["voice"] = DEFAULT_VOICE
+                self.voice.choice = DEFAULT_VOICE
+                if voice_var is not None:
+                    voice_var.set(DEFAULT_VOICE)
+                save_config(self.config)
+                win.destroy()
+                self.jarvis_says("Back to my usual voice, sir.")
+            self._button(body, "↩  BACK TO THE BRITISH VOICE", back_to_british).pack(fill="x", padx=18, pady=(12, 0))
+        self._button(body, "CLOSE", win.destroy).pack(fill="x", padx=18, pady=(8, 14))
 
     def _dropdown(self, parent, var, options):
         menu = tk.OptionMenu(parent, var, *options)
@@ -3738,6 +3946,15 @@ class JarvisApp:
                 self._open_phone()
             elif kind == "open_updates":
                 self._open_updates()
+            elif kind == "voice_test":
+                cb = getattr(self, "_voice_test_cb", None)
+                if cb:
+                    try:
+                        cb(text)
+                    except Exception:
+                        pass
+            elif kind == "custom_voice":
+                self._open_custom_voice()
             elif kind == "update_badge":
                 try:
                     self.version_lbl.config(text=f"⬆ {jx.ver_text(text)} ready  ·  Version {VERSION_SHORT}", fg=GOLD)
