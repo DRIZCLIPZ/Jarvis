@@ -8,6 +8,6 @@ A personal Windows AI assistant (galaxy UI, voice, Spotify DJ, Roblox Studio co-
 corner (or say "check for updates") and press Install. No re-downloading.
 
 **Releasing a new version:** bump `files/VERSION` and `VERSION` in `files/jarvis_app.py`, write
-`files/WHATS_NEW.md`, then push a tag `vX.Y.Z`. GitHub Actions builds `Jarvis.exe` and publishes the release.
+`files/WHATS_NEW.md`, then push to `main`. GitHub Actions builds `Jarvis.exe` and publishes release `vX.Y.Z`.
 
 No API keys live in this repo: they're saved only on your PC in `%APPDATA%\Jarvis`.
