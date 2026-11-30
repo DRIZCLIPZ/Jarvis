@@ -1,0 +1,4 @@
+- Update Jarvis from inside the app: click the version number in the corner (or say "check for updates")
+- Updates download and install by themselves, then Jarvis restarts
+- "Go back to the previous version" button if an update ever misbehaves
+- Smoother galaxy and core: drawing runs in the background and adjusts to your PC

@@ -1,0 +1,55 @@
+# The update robot: when a new version tag (like v1.2.0) is pushed, GitHub builds Jarvis.exe on Windows
+# and publishes it as a release. Every Jarvis with this repo as its update link then offers it in-app.
+name: Build and release Jarvis
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check the version number matches the tag
+        shell: pwsh
+        run: |
+          $v = (Get-Content files/VERSION -Raw).Trim()
+          $code = Select-String -Path files/jarvis_app.py -Pattern '^VERSION = "(.+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          if ("v$v" -ne "${{ github.ref_name }}" -and "${{ github.event_name }}" -eq "push") { throw "files/VERSION ($v) doesn't match tag ${{ github.ref_name }}" }
+          if ($v -ne $code) { throw "files/VERSION ($v) doesn't match jarvis_app.py ($code)" }
+          "JARVIS_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install Jarvis's parts
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller pillow numpy pywin32 pyttsx3 anthropic fal-client edge-tts miniaudio psutil qrcode imageio-ffmpeg SpeechRecognition pyaudio pyautogui
+
+      - name: Quick self-test
+        run: python -c "import sys; sys.path.insert(0, 'files'); import jarvis_extras, jarvis_reminders, jarvis_galaxy, jarvis_orb; print('ok')"
+
+      - name: Build Jarvis.exe
+        run: python files/build_exe.py dist build
+
+      - name: Make the setup zip too (for PCs that prefer building it themselves)
+        shell: pwsh
+        run: Compress-Archive -Path "SETUP JARVIS.bat", files -DestinationPath JarvisSetup.zip
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.JARVIS_VERSION }}
+          name: Jarvis ${{ env.JARVIS_VERSION }}
+          body_path: files/WHATS_NEW.md
+          files: |
+            dist/Jarvis.exe
+            JarvisSetup.zip
