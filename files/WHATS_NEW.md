@@ -1,4 +1,5 @@
-- Update Jarvis from inside the app: click the version number in the corner (or say "check for updates")
-- Updates download and install by themselves, then Jarvis restarts
-- "Go back to the previous version" button if an update ever misbehaves
-- Smoother galaxy and core: drawing runs in the background and adjusts to your PC
+- Sharper galaxy: stars, memory stars and Jarvis's core are now drawn at your screen's real size (no more pixelated, stretched look)
+- Smooth stars: they glide between pixels instead of jumping, and the brightest ones glow
+- Anti-aliased core: the rings and circuits around Jarvis have smooth edges
+- Flying into a cluster stays crisp all the way in
+- Slow PC? Jarvis still lowers the detail a little by itself to stay smooth

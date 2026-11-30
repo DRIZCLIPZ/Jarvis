@@ -138,7 +138,11 @@ class Orb:
         scale = S * 0.33 * pulse
         c = S / 2
 
-        layer = Image.new("L", (S, S), 0)
+        # lines are drawn at 2x size and shrunk, so they come out smooth (anti-aliased) instead of jagged
+        SS = 2
+        lw = max(1.0, S / 260)                             # line thickness grows with the core's size
+        W1, W2 = max(1, round(lw * SS)), max(2, round(lw * 2 * SS))
+        layer = Image.new("L", (S * SS, S * SS), 0)
         draw = ImageDraw.Draw(layer)
 
         def proj(xyz):
@@ -152,10 +156,10 @@ class Orb:
         x, y, z = proj(self.seg_pts * k_seg[self.seg_owner][:, None])
         zmean = np.add.reduceat(z, self.seg_start) / self.seg_len
         vals = np.minimum(255, 210 * self.seg_b * (0.35 + 0.65 * (zmean + 1) / 2) * e * (0.25 + 0.75 * grow)).astype(int)
-        xs, ys = x.tolist(), y.tolist()
+        xs, ys = (x * SS).tolist(), (y * SS).tolist()
         line = draw.line
         for st, ln, v in zip(self.seg_start.tolist(), self.seg_len.tolist(), vals.tolist()):
-            line(list(zip(xs[st:st + ln], ys[st:st + ln])), fill=v, width=1)
+            line(list(zip(xs[st:st + ln], ys[st:st + ln])), fill=v, width=W1)
 
         # broken rings
         for tilt, rad, spd, w, gaps in self.rings:
@@ -167,7 +171,7 @@ class Orb:
             keep = np.ones(260, bool)
             for g in gaps:
                 keep &= ~((base > g) & (base < g + 0.35))
-            pts = list(zip(x.tolist(), y.tolist()))
+            pts = list(zip((x * SS).tolist(), (y * SS).tolist()))
             seg_ok = keep[:-1] & keep[1:]
             vals = np.minimum(255, (90 + 110 * (z + 1) / 2) * e * grow).astype(int).tolist()
             # draw each unbroken stretch in short runs (few calls, brightness still follows depth)
@@ -179,7 +183,7 @@ class Orb:
                 end = k
                 while end < 259 and seg_ok[end] and end - k < 12:
                     end += 1
-                draw.line(pts[k:end + 1], fill=vals[(k + end) // 2], width=w)
+                draw.line(pts[k:end + 1], fill=vals[(k + end) // 2], width=max(1, round(w * lw * SS)))
                 k = end
 
         # spokes
@@ -190,26 +194,29 @@ class Orb:
             x, y, _ = proj(end)
             x = c + (x[0] - c) * grow
             y = c + (y[0] - c) * grow
-            draw.line([(c, c), (x, y)], fill=int(70 * e * grow + 160 * flash), width=1)
+            draw.line([(c * SS, c * SS), (x * SS, y * SS)], fill=int(70 * e * grow + 160 * flash), width=W1)
 
         # swirling core ribbon
         u = np.linspace(0, 6.283 * 3, 500)
         rr = 0.22 + 0.05 * np.sin(u * 2.5 + real_t * 3)
         core = np.stack([np.cos(u) * rr, np.sin(u * 1.5 + t * 2) * 0.12, np.sin(u) * rr], 1)
         x, y, _ = proj(core @ _rot(t * 1.7, t * 0.9, 0).T)
-        draw.line(list(zip(x.tolist(), y.tolist())), fill=int(min(255, 240 * e)), width=2)
+        draw.line(list(zip((x * SS).tolist(), (y * SS).tolist())), fill=int(min(255, 240 * e)), width=W2)
 
-        arr = np.asarray(layer, dtype=np.float32) / 255
+        arr = np.asarray(layer.reduce(SS), dtype=np.float32) * (1.25 / 255)   # shrink = smooth edges
 
         # debris points (additive)
         x, y, z = proj(self.pts * spread * (1 + chaos * 0.08 * np.sin(real_t * 9 + self.pt_twinkle)[:, None]))
-        xi, yi = x.astype(int), y.astype(int)
-        ok = (xi >= 1) & (xi < S - 1) & (yi >= 1) & (yi < S - 1)
+        ok = (x >= 1) & (x < S - 2) & (y >= 1) & (y < S - 2)
         tw = 0.6 + 0.4 * np.sin(real_t * 3 + self.pt_twinkle)
         val = (self.pt_bright * tw * (0.25 + 0.75 * (z + 1) / 2) * e * (0.3 + 0.7 * conv))[ok]
-        np.add.at(arr, (yi[ok], xi[ok]), val)
-        big = ok & (self.pt_bright > 0.7)
-        np.add.at(arr, (yi[big] + 1, xi[big]), val[self.pt_bright[ok] > 0.7] * 0.5)
+        x, y = x[ok], y[ok]
+        x0, y0 = x.astype(np.int32), y.astype(np.int32)
+        fx, fy = x - x0, y - y0
+        i00 = y0 * S + x0
+        idx = np.concatenate([i00, i00 + 1, i00 + S, i00 + S + 1])
+        wt = np.concatenate([(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy]) * np.tile(val, 4) * 1.3
+        arr += np.bincount(idx, wt, minlength=S * S).reshape(S, S).astype(np.float32)
 
         # hot core glow
         yy, xx = np.ogrid[0:S, 0:S]
@@ -220,16 +227,16 @@ class Orb:
             arr += np.exp(-d2 / (1 + 5 * flash)) * 1.1 * flash
         if 0.4 < boot < 0.95:                             # shockwave ring
             k = (boot - 0.4) / 0.55
-            sw = Image.new("L", (S, S), 0)
-            rr = 15 + k * S * 0.62
-            ImageDraw.Draw(sw).ellipse((c - rr, c - rr, c + rr, c + rr),
-                                       outline=int(255 * (1 - k) ** 1.5), width=3)
-            arr += np.asarray(sw, np.float32) / 255
+            sw = Image.new("L", (S * 2, S * 2), 0)
+            rr = (15 + k * S * 0.62) * 2
+            ImageDraw.Draw(sw).ellipse((c * 2 - rr, c * 2 - rr, c * 2 + rr, c * 2 + rr),
+                                       outline=int(255 * (1 - k) ** 1.5), width=max(3, round(3 * lw * 2)))
+            arr += np.asarray(sw.reduce(2), np.float32) / 255
 
         # bloom: two blur passes done at half size for speed
         small = Image.fromarray(np.clip(arr * 255, 0, 255).astype(np.uint8)).resize((S // 2, S // 2), Image.BILINEAR)
-        g1 = np.asarray(small.filter(ImageFilter.GaussianBlur(2)).resize((S, S), Image.BILINEAR), np.float32) / 255
-        g2 = np.asarray(small.filter(ImageFilter.GaussianBlur(9)).resize((S, S), Image.BILINEAR), np.float32) / 255
+        g1 = np.asarray(small.filter(ImageFilter.GaussianBlur(2 * max(1.0, S / 250))).resize((S, S), Image.BILINEAR), np.float32) / 255
+        g2 = np.asarray(small.filter(ImageFilter.GaussianBlur(9 * max(1.0, S / 250))).resize((S, S), Image.BILINEAR), np.float32) / 255
         out = arr * 0.9 + g1 * 1.1 + g2 * 1.4 * e + self.disc
 
         idx = np.clip(out * 255 * 0.8, 0, 255).astype(np.uint8)

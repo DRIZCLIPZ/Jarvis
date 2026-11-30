@@ -45,7 +45,7 @@ import jarvis_dj
 import jarvis_video as jv
 import jarvis_extras as jx
 
-VERSION = "1.1.0"                       # update checker compares this
+VERSION = "1.2.0"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -2143,7 +2143,8 @@ class JarvisApp:
         self._rseq = 0
         self._shown_seq = -1
         self._hud_sig = None
-        self._quality = 0.75            # internal galaxy resolution (adjusts itself)
+        self._quality = 1.0             # star sharpness (lowers itself a little only on slow PCs)
+        self._res = 1.0                 # galaxy size vs the window (only drops on very slow PCs)
         self._resize_seen, self._resize_time = None, 0.0
         self._gal_mem_sig = None
         threading.Thread(target=self._render_loop, daemon=True).start()
@@ -3372,10 +3373,11 @@ class JarvisApp:
                 continue
             try:
                 cw, ch = job["size"]
-                q = self._quality
-                rw, rh = max(160, int(min(cw, 1100) * q)), max(160, int(min(ch, 820) * q))
+                # the galaxy is drawn at the window's real size (sharp); only giant screens get scaled
+                big = max(1.0, cw / 1920, ch / 1200) / self._res
+                rw, rh = max(160, int(cw / big)), max(160, int(ch / big))
                 g = self._galaxy
-                if g is None or abs(g.w - rw) > 24 or abs(g.h - rh) > 24:
+                if g is None or abs(g.w - rw) > max(2, rw // 40) or abs(g.h - rh) > max(2, rh // 40):
                     # wait until the window stops resizing, so dragging the edge doesn't stutter
                     if g is None or (self._resize_seen == (rw, rh) and t0 - self._resize_time > 0.35):
                         g = Galaxy(rw, rh)
@@ -3391,19 +3393,22 @@ class JarvisApp:
                 dt = min(0.1, t0 - last)
                 last = t0
                 orb = self.orb.frame(dt, job["mood"], job["boot"], "dj" if job["dj"] else "gold", job["bpm"])
-                frame = g.frame(dt, 1.0, orb, job["hover"], job["dj"], job["bang"], job["tint"])
+                view = None
                 zp = job["zp"]
                 if zp > 0 and job["zoom_k"] is not None:
-                    # fly-in camera: zoom up to 2.6x towards the chosen cluster
+                    # fly-in camera: zoom up to 2.6x towards the chosen cluster. The stars are re-drawn
+                    # at the zoomed size (not stretched), so they stay sharp all the way in
                     gx, gy = g.centres[job["zoom_k"]]
-                    fw, fh = frame.size
+                    fw, fh = g.w, g.h
                     Z = 1 + 1.6 * zp
                     cxz = fw / 2 + (gx - fw / 2) * zp
                     cyz = fh / 2 + (gy - fh / 2) * zp
                     bw, bh = fw / Z, fh / Z
                     x0 = min(max(0, cxz - bw / 2), fw - bw)
                     y0 = min(max(0, cyz - bh / 2), fh - bh)
-                    frame = frame.resize((fw, fh), PILImage.BILINEAR, box=(x0, y0, x0 + bw, y0 + bh))
+                    view = (x0, y0, bw, bh)
+                frame = g.frame(dt, 1.0, orb, job["hover"], job["dj"], job["bang"], job["tint"],
+                                view=view, detail=self._quality)
                 if frame.size != (cw, ch):
                     frame = frame.resize((cw, ch), PILImage.BILINEAR)
                 self._rseq += 1
@@ -3417,10 +3422,17 @@ class JarvisApp:
             if len(times) >= 30:
                 avg = sum(times) / len(times)
                 times.clear()
-                if avg > 0.026 and self._quality > 0.5:
-                    self._quality = round(self._quality - 0.08, 2)
-                elif avg < 0.012 and self._quality < 0.85:
-                    self._quality = round(self._quality + 0.05, 2)
+                # slow PC: first soften the stars a little, then draw the whole galaxy a bit smaller
+                if avg > 0.028:
+                    if self._quality > 0.7:
+                        self._quality = round(self._quality - 0.1, 2)
+                    elif self._res > 0.55:
+                        self._res = round(self._res - 0.15, 2)
+                elif avg < 0.017:
+                    if self._res < 1.0:
+                        self._res = round(min(1.0, self._res + 0.15), 2)
+                    elif self._quality < 1.0:
+                        self._quality = round(min(1.0, self._quality + 0.05), 2)
             target = 1.0 / job.get("fps", 30)
             time.sleep(max(0.002, target - (time.time() - t0)))
 
