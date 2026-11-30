@@ -751,9 +751,20 @@ def updates_dir():
     return d
 
 
+def clean_env():
+    """Jarvis.exe unpacks itself into a temp folder and leaves notes about it in its environment.
+    A NEW Jarvis.exe started with those notes tries to use the OLD temp folder (which is deleted when the
+    old Jarvis closes) -> "Failed to load Python DLL". So anything we start gets a clean environment."""
+    env = {k: v for k, v in os.environ.items()
+           if not (k.upper().startswith("_PYI") or k.upper().startswith("_MEIPASS") or k.upper() == "TCL_LIBRARY"
+                   or k.upper() == "TK_LIBRARY")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def _run_hidden(bat):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True)
+    subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True, env=clean_env())
 
 
 def apply_exe_update(new_exe, current_exe):
@@ -767,6 +778,7 @@ def apply_exe_update(new_exe, current_exe):
     bat = os.path.join(updates_dir(), "apply_update.bat")
     with open(bat, "w", encoding="utf-8") as f:
         f.write(f"""@echo off
+set PYINSTALLER_RESET_ENVIRONMENT=1
 set n=0
 :wait
 set /a n+=1
@@ -834,7 +846,7 @@ def install_update(zip_path):
     if not bats:
         raise RuntimeError("That zip doesn't contain SETUP JARVIS.bat")
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    subprocess.Popen(["cmd", "/c", bats[0], "auto"], creationflags=flags, cwd=os.path.dirname(bats[0]))
+    subprocess.Popen(["cmd", "/c", bats[0], "auto"], creationflags=flags, cwd=os.path.dirname(bats[0]), env=clean_env())
     return bats[0]
 
 

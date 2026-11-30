@@ -1,5 +1,2 @@
-- Sharper galaxy: stars, memory stars and Jarvis's core are now drawn at your screen's real size (no more pixelated, stretched look)
-- Smooth stars: they glide between pixels instead of jumping, and the brightest ones glow
-- Anti-aliased core: the rings and circuits around Jarvis have smooth edges
-- Flying into a cluster stays crisp all the way in
-- Slow PC? Jarvis still lowers the detail a little by itself to stay smooth
+- Fixed: "Failed to load Python DLL" popping up after an update. Updates now restart Jarvis cleanly
+- Includes everything from 1.2: the sharp, smooth galaxy and core

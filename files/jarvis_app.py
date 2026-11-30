@@ -19,6 +19,9 @@ import time
 import tkinter as tk
 import webbrowser
 
+# apps Jarvis opens (including a new Jarvis after an update) must not inherit this exe's temp-folder settings
+os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+
 # ---------- optional libraries (the app still opens without them) ----------
 try:
     import pyttsx3
@@ -45,7 +48,7 @@ import jarvis_dj
 import jarvis_video as jv
 import jarvis_extras as jx
 
-VERSION = "1.2.0"                       # update checker compares this
+VERSION = "1.2.1"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
