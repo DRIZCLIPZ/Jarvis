@@ -1866,7 +1866,7 @@ class JarvisApp:
             self.ui_q.put(("update_badge", found["version"]))
             self.brain.pending = ("update", time.time(), found)
             return (f"{jx.ver_text(found['version'])} of me is available, sir. Shall I install it now? "
-                    "It takes about ten seconds and I'll restart myself.")
+                    "It takes about a minute and I'll restart myself.")
         if problem and not self.config.get("update_repo_ok"):
             st.update(phase="idle", msg=f"Couldn't check: {problem}.")
             return f"I couldn't check for updates, sir: {problem}." if announce_none else ""
