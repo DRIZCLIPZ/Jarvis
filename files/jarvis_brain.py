@@ -282,6 +282,59 @@ HOMEWORK MODE IS ON. The user is doing schoolwork. Be a patient tutor, not an an
 You may speak a bit longer than usual (up to about 8 sentences) when explaining."""
 
 
+# Small free AI models get confused by 30+ tools and start using them for everything ("can you hear me?" ->
+# reads the clipboard). For them, only offer the tools the message is actually about.
+import re as _re
+TOOL_TRIGGERS = [
+    (r"\b(remember|don'?t forget|note that|my name|i like|i love|i hate|favou?rite|i'?m (?:making|working|building))\b", ["remember"]),
+    (r"\bforget\b", ["forget"]),
+    (r"\b(open|launch|start|run|load)\b", ["open_app", "open_website"]),
+    (r"\b(close|quit|exit|kill|shut)\b", ["close_app"]),
+    (r"\b(website|\.com|\.org|\.net|url|link)\b", ["open_website"]),
+    (r"\b(google|search|look up|find)\b", ["google_search"]),
+    (r"\b(youtube|video of|watch)\b", ["play_on_youtube"]),
+    (r"\b(timer|countdown)\b", ["set_timer"]),
+    (r"\b(code|script|luau|lua|python|function|bug|error|fix|program|datastore|leaderstats|remote ?event|module)\b",
+     ["show_code", "save_code_file", "read_clipboard"]),
+    (r"\b(copied|clipboard|paste|pasted)\b", ["read_clipboard"]),
+    (r"\bcopy\b", ["copy_to_clipboard", "read_clipboard"]),
+    (r"\b(screen|look at|see this|see my|what'?s wrong here)\b", ["look_at_screen"]),
+    (r"(\d\s*[-+*/x^]\s*\d)|\b(calculate|math|times|divided|plus|minus|percent|square root)\b", ["calculate"]),
+    (r"\b(volume|louder|quieter|mute|pause|resume|skip|next song|previous)\b", ["media_control", "music"]),
+    (r"\b(cpu|ram|memory usage|battery|disk|pc status|how'?s my pc|computer running)\b", ["system_status"]),
+    (r"\b(note|list|plan|write down|to ?do)\b", ["write_note", "board"]),
+    (r"\b(song|music|spotify|play|album|artist|playlist|track)\b", ["music", "make_playlist", "media_control"]),
+    (r"\b(dj)\b", ["dj_mode", "make_playlist"]),
+    (r"\b(explicit|swear|clean version)\b", ["explicit_songs"]),
+    (r"\b(video|clip|animation|film|trailer)\b", ["make_video", "open_video_studio", "edit_video"]),
+    (r"\b(remind|reminder|alarm|wake me)\b", ["set_reminder"]),
+    (r"\b(board|task|ideas?)\b", ["board", "show_ideas"]),
+    (r"\b(icon|thumbnail|game art|logo|asset|picture of|image of)\b", ["make_game_asset"]),
+    (r"\b(weather|rain|temperature|forecast|cold|hot outside)\b", ["get_weather"]),
+    (r"\b(record|recording)\b", ["screen_recording"]),
+    (r"\block\b", ["lock_pc"]),
+]
+
+
+def tools_for(question, tools):
+    """The few tools a message is about (or none for plain chat)."""
+    q = (question or "").lower()
+    want = set()
+    for pat, names in TOOL_TRIGGERS:
+        if _re.search(pat, q):
+            want.update(names)
+    return [t for t in tools if t.get("name") in want]
+
+
+SMALL_MODEL_RULES = """
+
+IMPORTANT RULES FOR TOOLS:
+- Only use a tool when the user clearly asks you to DO that exact thing. For normal questions and chat, just answer in words.
+- Never mention tool names, functions or the clipboard unless the user asked about them.
+- If the user asks whether you can hear them, say yes, you can hear (or read) them loud and clear.
+- Never guess what is on the clipboard or screen."""
+
+
 class AIBrain:
     def __init__(self, client, memory, actions, model_name=DEFAULT_MODEL, web_search=True):
         self.client = client
@@ -370,13 +423,17 @@ class AIBrain:
             memory=self.memory.as_text())
         if self.homework:
             system += HOMEWORK
+        small = getattr(self.client, "provider", None) == "ollama"      # a free model running on the PC
+        if small:
+            system += SMALL_MODEL_RULES
         messages = list(self.memory.chat) + [{"role": "user", "content": question}]
         spoken = []
 
         for _ in range(8):                          # tool-use loop
             try:
+                tools = tools_for(question, self._tools()) if small else self._tools()
                 resp = self.client.messages.create(model=self.model, max_tokens=4096,
-                                                   system=system, tools=self._tools(),
+                                                   system=system, tools=tools,
                                                    messages=messages)
             except Exception as e:
                 if self._web_ok and self.web_search and "web_search" in str(e).lower():

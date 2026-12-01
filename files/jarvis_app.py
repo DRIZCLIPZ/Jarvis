@@ -73,7 +73,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.4.3"                       # update checker compares this
+VERSION = "1.4.4"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -1049,6 +1049,13 @@ class Brain:
                 + ("And you can ask me anything else." if self.app.ai else
                    "Add an AI key in settings and I can answer any question."))
 
+        elif re.fullmatch(r"(?:can|do) you (?:hear|understand|read) me(?: now| ok| okay)?|are you (?:there|listening|awake|on)|"
+                          r"(?:hello )?is this (?:thing )?on|mic check|testing(?: testing)?(?: 1 2 3| one two three)?", cmd):
+            if getattr(self.app, "_heard_by_voice", False):
+                say("Loud and clear, sir.")
+            else:
+                say("I can read you loud and clear, sir. To talk out loud, press the mic button and speak, "
+                    "or say Jarvis first while the mic is on.")
         elif re.fullmatch(r"(?:hello|hi|hey|yo|sup|hiya|howdy|what'?s up|wassup|good (?:morning|afternoon|evening))(?: there)?", cmd):
             h = datetime.datetime.now().hour
             say(f"Good {'morning' if h < 12 else 'afternoon' if h < 18 else 'evening'}, sir. What can I do for you?")
@@ -2418,7 +2425,7 @@ class JarvisApp:
 
         # floating command bar
         self.cmdbar = tk.Frame(self.canvas, bg="#1c1a2e", highlightthickness=1, highlightbackground="#3a3560")
-        self.mic_btn = self._button(self.cmdbar, "🎤", self._toggle_mic)
+        self.mic_btn = self._button(self.cmdbar, "🎤", self._mic_button)
         self.mic_btn.pack(side="left", padx=(6, 0), pady=6)
         self.entry = tk.Entry(self.cmdbar, bg="#1c1a2e", fg=WHITE, insertbackground=CYAN, bd=0,
                               font=("Segoe UI", 12), highlightthickness=0)
@@ -4273,7 +4280,18 @@ class JarvisApp:
         self.voice.enabled = not self.voice.enabled
         self.mute_btn.config(text="🔊  VOICE: ON" if self.voice.enabled else "🔇  VOICE: OFF")
 
-    def _toggle_mic(self):
+    def _mic_button(self):
+        """Press = talk now (no "Jarvis" needed). Press again while it's waiting = mic off."""
+        if not self.listening:
+            self._toggle_mic(now=True)
+        elif time.time() < getattr(self, "_listen_now_until", 0):
+            self._listen_now_until = 0
+            self._toggle_mic()
+        else:
+            self._listen_now_until = time.time() + 10
+            self._log("system", "🎤 Listening, talk now. (Press the mic again to turn it off.)")
+
+    def _toggle_mic(self, now=False):
         if not self.listening:
             if not sr:
                 self._log("system", "Voice needs SpeechRecognition + pyaudio. Run SETUP JARVIS again.")
@@ -4288,8 +4306,10 @@ class JarvisApp:
                 self._log("system", "I can't find a working microphone.")
                 return
             self.listening = True
+            self._listen_now_until = time.time() + 10 if now else 0   # pressed the mic: no need to say "Jarvis"
             self.mic_btn.config(text="🎤  LISTENING", bg=ORANGE, fg=BG)
-            self._log("system", 'Mic on. Say "Jarvis" and then your command.')
+            self._log("system", 'Mic on. Talk now, or any time say "Jarvis" and then your command.' if now else
+                      'Mic on. Say "Jarvis" and then your command, or press 🎤 and just talk.')
             self._mic_thread = threading.Thread(target=self._listen_loop, daemon=True)
             self._mic_thread.start()
         else:
@@ -4304,10 +4324,15 @@ class JarvisApp:
             self.hearing = False
             self.ui_q.put(("micoff", "The microphone stopped working, so I turned it off."))
 
+    # Google often writes "Jarvis" as one of these, so they all count as the wake word
+    WAKE = r"\b(?:jarvis|jarvas|jarves|jervis|jarviss|jarviz|jarvish|javis|charvis|garvis|travis|jar vis|jarvis's)\b"
+
     def _listen(self):
         rec = sr.Recognizer()
+        rec.pause_threshold = 0.9
+        misses, net_fail, hinted = 0, 0, False
         with sr.Microphone() as source:
-            rec.adjust_for_ambient_noise(source, duration=0.5)
+            rec.adjust_for_ambient_noise(source, duration=0.7)
             while self.listening:
                 if self.voice.busy():           # don't hear himself talking
                     time.sleep(0.2)
@@ -4321,14 +4346,38 @@ class JarvisApp:
                     self.hearing = False
                 try:
                     heard = rec.recognize_google(audio).lower()
+                    net_fail = 0
+                except sr.UnknownValueError:
+                    continue                                  # just noise
+                except sr.RequestError as e:
+                    net_fail += 1
+                    if net_fail == 2:
+                        self.ui_q.put(("system", "🎤 I can hear sound, but Google's speech service isn't answering "
+                                                 f"({str(e)[:80]}). Check the internet; typing still works."))
+                    time.sleep(1)
+                    continue
                 except Exception:
                     continue
+                heard = re.sub(self.WAKE, "jarvis", heard)
                 waiting = self.brain.pending and time.time() - self.brain.pending[1] < 40
-                if (re.search(r"\bjarvis\b", heard) or waiting) and self.listening:
+                now_mode = time.time() < getattr(self, "_listen_now_until", 0)
+                if (re.search(r"\bjarvis\b", heard) or waiting or now_mode) and self.listening:
+                    self._listen_now_until = 0
+                    misses = 0
+                    self._heard_by_voice = True
                     self.ui_q.put(("you", heard))
-                    if not self.brain.handle(heard):
-                        self.ui_q.put(("quit", ""))
-                        return
+                    try:
+                        if not self.brain.handle(heard):
+                            self.ui_q.put(("quit", ""))
+                            return
+                    finally:
+                        self._heard_by_voice = False
+                elif self.listening:
+                    misses += 1
+                    if misses >= 2 and not hinted:            # it hears you, you just didn't say the wake word
+                        hinted = True
+                        self.ui_q.put(("system", f'🎤 I heard "{heard[:60]}", but I only answer when you start with '
+                                                 '"Jarvis". Or press the mic button and talk right away.'))
 
     def run(self):
         self.root.mainloop()
