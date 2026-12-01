@@ -416,8 +416,24 @@ class AIBrain:
         except Exception:
             return dict(block)
 
-    def ask(self, question):
-        """Returns Jarvis's spoken answer. Raises on API errors."""
+    def _call(self, on_text, **kw):
+        """One AI request. With on_text, the words are passed along as they arrive (so Jarvis can start
+        talking before the whole answer is written)."""
+        if on_text is None:
+            return self.client.messages.create(**kw)
+        if hasattr(self.client, "provider"):                      # free brains (jarvis_free_ai.FreeAI)
+            resp = self.client.messages.create(on_text=on_text, **kw)
+        else:
+            with self.client.messages.stream(**kw) as stream:      # Claude
+                for piece in stream.text_stream:
+                    on_text(piece)
+                resp = stream.get_final_message()
+        on_text(" ")                       # keeps sentences from separate steps apart ("now. Done")
+        return resp
+
+    def ask(self, question, on_text=None):
+        """Returns Jarvis's spoken answer. Raises on API errors.
+        on_text(piece): optional, gets the answer's words as they're written."""
         system = PERSONALITY.format(
             now=datetime.datetime.now().strftime("%A %d %B %Y, %I:%M %p"),
             memory=self.memory.as_text())
@@ -432,9 +448,8 @@ class AIBrain:
         for _ in range(8):                          # tool-use loop
             try:
                 tools = tools_for(question, self._tools()) if small else self._tools()
-                resp = self.client.messages.create(model=self.model, max_tokens=4096,
-                                                   system=system, tools=tools,
-                                                   messages=messages)
+                resp = self._call(on_text, model=self.model, max_tokens=4096,
+                                  system=system, tools=tools, messages=messages)
             except Exception as e:
                 if self._web_ok and self.web_search and "web_search" in str(e).lower():
                     self._web_ok = False            # account can't use web search; retry without it

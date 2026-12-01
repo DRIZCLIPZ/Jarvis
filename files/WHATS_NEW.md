@@ -1,8 +1,6 @@
-- Free PC brain makes much more sense: small free models used to grab random tools (like reading the clipboard when you
-  said "can you hear me?"). Now they only get the tools your message is actually about, plus clearer rules
-- Mic button: press it and just talk, no need to say "Jarvis" first. Press it again while it's waiting to turn the mic off
-  (before, pressing it to talk turned the mic OFF)
-- Jarvis understands his name even when Google hears it as "Travis", "Jervis", "Jarvas" and so on
-- If he hears you but you didn't say "Jarvis", he tells you once instead of silently ignoring you
-- If Google's speech service can't be reached, he says so instead of going quiet
-- "Can you hear me?" gets a straight answer
+- Jarvis talks much sooner: he starts speaking as soon as the AI has written the FIRST sentence, instead of waiting for the whole answer
+- The voice now works like a conveyor belt: while he says one sentence, the next one is already being made, so there are no pauses between sentences
+- The first sentence is kept short so it's ready fast
+- The holographic voice effect is processed faster
+- Free PC brain: the AI model is loaded into memory when Jarvis starts, so the first question isn't slow
+- Turning the voice OFF now stops him mid-sentence

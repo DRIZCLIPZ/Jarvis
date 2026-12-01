@@ -237,6 +237,15 @@ def pull_ollama(model, progress=None, cancel=None):
     return True
 
 
+def warm_up(model):
+    """Loads the model into memory in the background, so the first question gets a fast answer."""
+    try:
+        if ollama_running(timeout=1):
+            _http(OLLAMA_URL + "/api/generate", {"model": model, "keep_alive": "30m"}, timeout=120).read()
+    except Exception:
+        pass
+
+
 def pick_ollama_model():
     """Bigger model only on PCs with plenty of memory."""
     try:
@@ -264,10 +273,15 @@ class FreeAI:
                 else f"free Gemini ({self.model})")
 
     # Claude-style entry point. `model` from the caller is ignored (it's a Claude model name).
-    def create(self, model=None, max_tokens=1024, system="", messages=(), tools=None, **_):
+    def create(self, model=None, max_tokens=1024, system="", messages=(), tools=None, on_text=None, **_):
         if self.provider == "ollama":
-            return self._ollama(system, messages, tools, max_tokens)
-        return self._gemini(system, messages, tools, max_tokens)
+            return self._ollama(system, messages, tools, max_tokens, on_text)
+        r = self._gemini(system, messages, tools, max_tokens)
+        if on_text:
+            for b in r.content:
+                if b.type == "text":
+                    on_text(b.text)
+        return r
 
     # ----- convert Claude-style messages -----
     def _convert(self, system, messages, native):
@@ -334,7 +348,7 @@ class FreeAI:
         return _Resp(content, "tool_use" if calls else "end_turn")
 
     # ----- Ollama -----
-    def _ollama(self, system, messages, tools, max_tokens):
+    def _ollama(self, system, messages, tools, max_tokens, on_text=None):
         if not ollama_running() and not start_ollama():
             raise FreeAIError("the free AI engine (Ollama) isn't running. Open Settings, Free AI brain, and press SET UP")
         body = {"model": self.model, "messages": self._convert(system, messages, native=True), "stream": False,
@@ -346,6 +360,15 @@ class FreeAI:
         if self.model.startswith(("qwen3", "deepseek-r1")):
             body["think"] = False                     # answer straight away (much faster)
         has_images = any(m.get("images") for m in body["messages"])
+        if on_text and not has_images:
+            try:
+                return self._ollama_stream(body, on_text)
+            except FreeAIError:
+                raise
+            except urllib.error.HTTPError:
+                pass                                   # fall through to the normal request for a clear error
+            except (urllib.error.URLError, OSError) as e:
+                raise FreeAIError("couldn't reach the free AI engine: " + _why(e)) from None
         try:
             with _http(OLLAMA_URL + "/api/chat", body, timeout=300) as r:
                 d = json.loads(r.read().decode())
@@ -376,6 +399,45 @@ class FreeAI:
                     args = {}
             calls.append((f.get("name", ""), args or {}, c.get("id")))
         return self._response(m.get("content", ""), calls)
+
+    def _ollama_stream(self, body, on_text):
+        """Same as a normal request, but passes the words on as Ollama writes them."""
+        body = dict(body, stream=True)
+        text, calls, in_think = [], [], False
+        with _http(OLLAMA_URL + "/api/chat", body, timeout=300) as r:
+            for line in r:
+                try:
+                    d = json.loads(line.decode())
+                except Exception:
+                    continue
+                if d.get("error"):
+                    raise FreeAIError("the free AI engine had a problem: " + str(d["error"])[:160])
+                m = d.get("message") or {}
+                piece = m.get("content") or ""
+                if piece:
+                    text.append(piece)
+                    # don't speak a model's hidden <think> notes
+                    if "<think>" in piece:
+                        in_think = True
+                    if not in_think:
+                        on_text(piece)
+                    if "</think>" in piece:
+                        in_think = False
+                        after = piece.split("</think>", 1)[1]
+                        if after.strip():
+                            on_text(after)
+                for c in m.get("tool_calls") or []:
+                    f = c.get("function") or {}
+                    args = f.get("arguments")
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except Exception:
+                            args = {}
+                    calls.append((f.get("name", ""), args or {}, c.get("id")))
+                if d.get("done"):
+                    break
+        return self._response("".join(text), calls)
 
     # ----- Gemini (OpenAI-compatible endpoint) -----
     def _gemini_pick_model(self):

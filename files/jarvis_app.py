@@ -73,7 +73,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.4.4"                       # update checker compares this
+VERSION = "1.5.0"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -205,19 +205,53 @@ def resource(name):
 
 
 # =============================== VOICE ===============================
+def split_speech(text, first_max=90, max_len=220):
+    """Splits a reply into short pieces so Jarvis can start talking after the FIRST sentence is ready
+    (the rest are made while he speaks). The first piece is kept extra short so he starts sooner."""
+    text = " ".join((text or "").split())
+    if not text:
+        return []
+    parts = re.split(r"(?<=[.!?…])\s+(?=[A-Z0-9\"'(])", text)
+    out = []
+    for p in parts:
+        while len(p) > max_len:                         # very long sentence: break at a comma or space
+            cut = max(p.rfind(", ", 0, max_len), p.rfind("; ", 0, max_len))
+            cut = cut + 1 if cut > 40 else p.rfind(" ", 0, max_len)
+            if cut <= 0:
+                cut = max_len
+            out.append(p[:cut].strip())
+            p = p[cut:].strip()
+        if p:
+            out.append(p)
+    merged = []
+    for p in out:                                       # glue tiny bits ("Yes, sir.") to the next sentence
+        limit = first_max if not merged else max_len
+        if merged and len(merged[-1]) < 25 and len(merged[-1]) + len(p) < limit:
+            merged[-1] += " " + p
+        else:
+            merged.append(p)
+    return merged
+
+
 class Voice:
-    """Text-to-speech on its own thread so the window never freezes."""
+    """Text-to-speech pipeline, so the window never freezes and Jarvis starts talking fast:
+    say() -> sentences -> [maker thread: turns each sentence into audio, running ahead]
+                       -> [player thread: plays them in order with no gaps]."""
 
     def __init__(self, choice=DEFAULT_VOICE):
-        self.q = queue.Queue()
-        self.speaking = False
+        self.q = queue.Queue()          # sentences waiting to be turned into audio
+        self.audio_q = queue.Queue()    # ready audio waiting to be played
+        self.pending = 0                # sentences said but not finished playing yet
+        self._lock = threading.Lock()
         self.enabled = True
         self.choice = choice if choice in VOICES else DEFAULT_VOICE
         self.offline_until = 0          # skip the online voice for a bit if the internet is down
         self.custom = {}                # custom voice settings (Fish Audio / ElevenLabs)
         self.custom_fail_until = 0
         self.on_error = None            # tells the chat why the custom voice didn't work
-        threading.Thread(target=self._run, daemon=True).start()
+        self._gen = 0                   # bumped by stop(): anything older is thrown away
+        threading.Thread(target=self._maker, daemon=True).start()
+        threading.Thread(target=self._player, daemon=True).start()
 
     def _play(self, path):
         import winsound
@@ -228,50 +262,69 @@ class Voice:
             pass
 
     def _custom(self, text):
-        """Your custom voice. Returns True if it played; on failure says why (once) and falls back."""
+        """Your custom voice -> wav path, or None (then says why once and falls back)."""
         if not (IS_WINDOWS and custom_wav) or time.time() < self.custom_fail_until:
-            return False
+            return None
         try:
-            self._play(custom_wav(text, self.custom))
+            path = custom_wav(text, self.custom)
             self._last_err = None
-            return True
+            return path
         except Exception as e:
             msg = str(e) or "unknown problem"
             self.custom_fail_until = time.time() + (20 if "internet" in msg or "too many" in msg else 300)
             if self.on_error and msg != getattr(self, "_last_err", None):
                 self.on_error(f"🎙 Custom voice didn't work: {msg}. Using the British voice for now.")
             self._last_err = msg
-            return False
+            return None
 
-    def _neural(self, text):
-        """Try the custom voice, then the natural British voice. Returns True if it played."""
+    def _make(self, text):
+        """Custom voice, then the natural British voice. Returns a wav path, or None (= use the Windows voice)."""
         if VOICES.get(self.choice, (None,))[0] == "custom":
-            if self._custom(text):
-                return True
+            path = self._custom(text)
+            if path:
+                return path
             choice = DEFAULT_VOICE
         else:
             choice = self.choice
-        if not (IS_WINDOWS and neural_wav) or VOICES[choice][0] is None:
-            return False
-        if time.time() < self.offline_until:
-            return False
+        if not (IS_WINDOWS and neural_wav) or VOICES[choice][0] is None or time.time() < self.offline_until:
+            return None
         try:
-            import winsound
-            path = neural_wav(text, choice)
-            winsound.PlaySound(path, winsound.SND_FILENAME)      # waits until finished
-            try:
-                os.remove(path)
-            except Exception:
-                pass
-            return True
+            return neural_wav(text, choice)
         except Exception:
             self.offline_until = time.time() + 60
-            return False
+            return None
 
-    def _run(self):
-        engine = None
-        sapi = None
-        if IS_WINDOWS:                      # Windows' own voice, most reliable
+    def _done(self):
+        with self._lock:
+            self.pending = max(0, self.pending - 1)
+
+    @property
+    def speaking(self):
+        return self.pending > 0
+
+    def _maker(self):
+        while True:
+            gen, text = self.q.get()
+            if gen != self._gen or not self.enabled:
+                self._done()
+                continue
+            try:
+                path = self._make(text)
+            except Exception:
+                path = None
+            if gen == self._gen:
+                self.audio_q.put((gen, path, text))
+            else:
+                self._done()
+                if path:
+                    try:
+                        os.remove(path)
+                    except Exception:
+                        pass
+
+    def _player(self):
+        engine = sapi = None
+        if IS_WINDOWS:                      # Windows' own voice, most reliable fallback
             try:
                 import pythoncom
                 import win32com.client
@@ -287,26 +340,47 @@ class Voice:
             except Exception:
                 engine = None
         while True:
-            text = self.q.get()
-            if self.enabled:
-                self.speaking = True
-                try:
-                    if self._neural(text):
+            gen, path, text = self.audio_q.get()
+            if gen != self._gen or not self.enabled:
+                self._done()
+                if path:
+                    try:
+                        os.remove(path)
+                    except Exception:
                         pass
-                    elif sapi:
-                        sapi.Speak(text)
-                    elif engine:
-                        engine.say(text)
-                        engine.runAndWait()
-                except Exception:
-                    pass
-                self.speaking = False
+                continue
+            try:
+                if path:
+                    self._play(path)
+                elif sapi:
+                    sapi.Speak(text)
+                elif engine:
+                    engine.say(text)
+                    engine.runAndWait()
+            except Exception:
+                pass
+            self._done()
 
     def say(self, text):
-        self.q.put(text)
+        if not self.enabled:
+            return
+        parts = split_speech(text)
+        with self._lock:
+            self.pending += len(parts)  # busy straight away (orb + mic know he's about to talk)
+        for part in parts:
+            self.q.put((self._gen, part))
+
+    def stop(self):
+        """Stop talking (drops everything waiting)."""
+        self._gen += 1
+        try:
+            import winsound
+            winsound.PlaySound(None, winsound.SND_PURGE)
+        except Exception:
+            pass
 
     def busy(self):
-        return self.speaking or not self.q.empty()
+        return self.pending > 0
 
 
 # =============================== BRAIN ===============================
@@ -1078,9 +1152,36 @@ class Brain:
 
     def ask_ai(self, question):
         self.app.ui_q.put(("thinking", "on"))
+        spoke = []
+        buf = [""]
+
+        def flush(final=False):
+            """Send every finished sentence to the voice right away."""
+            text = buf[0]
+            if final:
+                cut = len(text)
+            else:
+                ends = [m.end() for m in re.finditer(r"[.!?…](?:[\"')\]]*)\s", text)]
+                cut = ends[-1] if ends else 0
+            if cut:
+                chunk, buf[0] = text[:cut].strip(), text[cut:]
+                if chunk:
+                    spoke.append(chunk)
+                    self.app.ui_q.put(("thinking", "off"))
+                    self.app.voice.say(chunk)
+
+        def on_text(piece):
+            buf[0] += piece
+            flush()
+
         try:
             with self.ai_lock:                     # one question at a time
-                self.say(self.app.ai_brain.ask(question))
+                answer = self.app.ai_brain.ask(question, on_text=on_text)
+                flush(final=True)
+                if spoke:
+                    self.app.jarvis_shows(answer)  # already spoken sentence by sentence: just show it
+                else:
+                    self.say(answer)
         except Exception as e:
             err = str(e).lower()
             if "auth" in err or "401" in err or "api key" in err:
@@ -1731,6 +1832,7 @@ class JarvisApp:
         if prov == "ollama" and jf:
             name = self.config.get("ollama_model")
             self.ai = jf.FreeAI("ollama", model=jf.model_for(name) if name else None)
+            threading.Thread(target=jf.warm_up, args=(self.ai.model,), daemon=True).start()
         elif prov == "gemini" and jf and self.config.get("gemini_key"):
             self.ai = jf.FreeAI("gemini", key=self.config["gemini_key"], model=self.config.get("gemini_model"))
         else:
@@ -4152,6 +4254,15 @@ class JarvisApp:
         self.log.configure(state="disabled")
         self.log.see("end")
 
+    def jarvis_shows(self, text):
+        """Put Jarvis's words in the chat (and phone) WITHOUT speaking them (they were already spoken)."""
+        if not text:
+            return
+        cap = self._capture
+        if cap is not None:
+            cap.append(text)
+        self.ui_q.put(("jarvis", text))
+
     def jarvis_says(self, text):
         """Safe to call from any thread."""
         if not text:
@@ -4278,6 +4389,8 @@ class JarvisApp:
     # ---------- buttons ----------
     def _toggle_mute(self):
         self.voice.enabled = not self.voice.enabled
+        if not self.voice.enabled:
+            self.voice.stop()
         self.mute_btn.config(text="🔊  VOICE: ON" if self.voice.enabled else "🔇  VOICE: OFF")
 
     def _mic_button(self):
