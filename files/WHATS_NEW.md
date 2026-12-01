@@ -1,3 +1,4 @@
-- Fixed: free Gemini brain saying "Couldn't reach Gemini" on some PCs. Jarvis now carries its own up-to-date list of
-  website security certificates, so Google (and Fish Audio, ElevenLabs, weather) connect even when Windows hasn't downloaded them yet
-- When something can't connect, Jarvis now tells you the real reason (blocked network, certificate, no internet, too slow)
+- Free PC brain now finds the Ollama you already have: the models you've downloaded show up as "Use my model: ..."
+  so you can use one straight away with no download
+- Only models that can use tools (open apps, show code, set timers) are listed
+- Ollama installed in a custom folder is detected too, so it never installs a second copy

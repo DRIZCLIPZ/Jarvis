@@ -125,14 +125,16 @@ def _ollama_exe():
 
 
 def ollama_installed():
-    return bool(_ollama_exe())
+    import shutil
+    return bool(_ollama_exe() or shutil.which("ollama"))
 
 
 def start_ollama(wait=20):
     """Starts Ollama if it's installed but not running. Returns True when it answers."""
     if ollama_running():
         return True
-    exe = _ollama_exe()
+    import shutil
+    exe = _ollama_exe() or shutil.which("ollama")
     if not exe:
         return False
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -178,6 +180,38 @@ def ollama_has(model):
         return any(n == model or n == model + ":latest" for n in names)
     except Exception:
         return False
+
+
+MY_MODEL = "Use my model: "
+
+
+def my_ollama_models():
+    """Models you already have in Ollama that can use tools (open apps, show code...). Biggest first."""
+    try:
+        with _http(OLLAMA_URL + "/api/tags", timeout=4) as r:
+            models = json.loads(r.read().decode()).get("models", [])
+    except Exception:
+        return []
+    out = []
+    for m in sorted(models, key=lambda m: -int(m.get("size") or 0)):
+        name = m.get("name", "")
+        if not name or "embed" in name:
+            continue
+        try:
+            with _http(OLLAMA_URL + "/api/show", {"model": name}, timeout=6) as r:
+                caps = json.loads(r.read().decode()).get("capabilities")
+        except Exception:
+            caps = None
+        if caps is None or "tools" in caps:          # older Ollama doesn't say: allow it
+            out.append(name)
+    return out
+
+
+def model_for(choice):
+    """Dropdown text -> Ollama model name."""
+    if choice and choice.startswith(MY_MODEL):
+        return choice[len(MY_MODEL):]
+    return OLLAMA_MODELS.get(choice, (choice,))[0]
 
 
 def pull_ollama(model, progress=None, cancel=None):

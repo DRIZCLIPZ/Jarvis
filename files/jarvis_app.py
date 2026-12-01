@@ -73,7 +73,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.4.2"                       # update checker compares this
+VERSION = "1.4.3"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -1723,7 +1723,7 @@ class JarvisApp:
             key = self.config.get("api_key", "")
         if prov == "ollama" and jf:
             name = self.config.get("ollama_model")
-            self.ai = jf.FreeAI("ollama", model=jf.OLLAMA_MODELS.get(name, (name,))[0] if name else None)
+            self.ai = jf.FreeAI("ollama", model=jf.model_for(name) if name else None)
         elif prov == "gemini" and jf and self.config.get("gemini_key"):
             self.ai = jf.FreeAI("gemini", key=self.config["gemini_key"], model=self.config.get("gemini_model"))
         else:
@@ -2817,9 +2817,14 @@ class JarvisApp:
         label("Runs a free AI model on your own computer with Ollama. No account, no key, no money, and it works "
               "offline. It's not as smart as Claude, and it's slower on PCs without a good graphics card. "
               "The first setup downloads the AI (a few GB).", 9, GREY, pady=(0, 6))
-        m_var = tk.StringVar(value=self.config.get("ollama_model") if self.config.get("ollama_model") in jf.OLLAMA_MODELS
-                             else jf.pick_ollama_model())
-        self._dropdown(body, m_var, jf.OLLAMA_MODELS.keys()).pack_configure(padx=18)
+        mine = jf.my_ollama_models() if jf.ollama_running(timeout=0.7) else []     # models you already have
+        choices = [jf.MY_MODEL + m for m in mine] + list(jf.OLLAMA_MODELS)
+        saved = self.config.get("ollama_model")
+        m_var = tk.StringVar(value=saved if saved in choices else (choices[0] if mine else jf.pick_ollama_model()))
+        self._dropdown(body, m_var, choices).pack_configure(padx=18)
+        if mine:
+            label(f"✓ Found your Ollama with {len(mine)} model{'s' if len(mine) != 1 else ''} that can work as Jarvis. "
+                  "Pick one to use it straight away (no download).", 9, GOLD, pady=(4, 0))
         bar = tk.Canvas(body, height=10, bg=PANEL, highlightthickness=0)
         fill = bar.create_rectangle(0, 0, 0, 10, fill=GOLD, width=0)
         status = tk.Label(body, text="", fg=GREY, bg=BG, font=("Segoe UI", 10, "bold"), wraplength=460, justify="left")
@@ -2828,7 +2833,7 @@ class JarvisApp:
             if st["busy"]:
                 return
             name = m_var.get()
-            model = jf.OLLAMA_MODELS[name][0]
+            model = jf.model_for(name)
             st.update(busy=True, msg="Getting ready…", done=0, total=0, color=GREY)
 
             def work():
