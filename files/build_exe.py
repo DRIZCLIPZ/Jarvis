@@ -16,13 +16,15 @@ args = ["--noconfirm", "--onefile", "--windowed", "--log-level", "ERROR", "--nam
         "--add-data", os.path.join(HERE, "jarvis.ico") + sep + ".",
         "--add-data", os.path.join(HERE, "jarvis_local_video.py") + sep + ".",
         "--add-data", os.path.join(HERE, "VERSION") + sep + ".",
+        "--add-data", os.path.join(HERE, "selftest.mp3") + sep + ".",
         "--paths", HERE,
         "--distpath", dist, "--workpath", work, "--specpath", work]
-for mod in ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "win32com.client", "PIL.ImageTk", "miniaudio", "psutil",
+for mod in ["_cffi_backend", "cffi", "pyttsx3.drivers", "pyttsx3.drivers.sapi5", "win32com.client", "PIL.ImageTk", "miniaudio", "psutil",
             "win32clipboard", "win32gui", "win32process"]:
     args += ["--hidden-import", mod]
 for pkg in ["anthropic", "edge_tts", "fal_client", "qrcode"]:
     args += ["--collect-submodules", pkg]
-args += ["--collect-all", "imageio_ffmpeg", os.path.join(HERE, "jarvis_app.py")]
+args += ["--collect-all", "imageio_ffmpeg", "--collect-all", "miniaudio", "--collect-binaries", "cffi",
+         os.path.join(HERE, "jarvis_app.py")]
 
 PyInstaller.__main__.run(args)

@@ -48,7 +48,7 @@ import jarvis_dj
 import jarvis_video as jv
 import jarvis_extras as jx
 
-VERSION = "1.3.0"                       # update checker compares this
+VERSION = "1.3.1"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -4100,5 +4100,38 @@ class JarvisApp:
         self.root.mainloop()
 
 
+def selftest(out_path):
+    """Run by the GitHub build robot on the finished Jarvis.exe: checks every part loads inside the exe."""
+    report, ok = {}, True
+    checks = {
+        "mp3 decoder (miniaudio)": lambda: __import__("miniaudio").decode(
+            open(resource("selftest.mp3"), "rb").read(), nchannels=1, sample_rate=24000).samples[:1],
+        "neural voice (edge_tts)": lambda: __import__("edge_tts").Communicate,
+        "custom voices": lambda: __import__("jarvis_voice").decode_audio(("pcm", b"\0\0" * 10)),
+        "AI brain (anthropic)": lambda: __import__("anthropic").Anthropic,
+        "galaxy (numpy + Pillow)": lambda: __import__("jarvis_galaxy").Galaxy(320, 240).frame(0.03),
+        "core (orb)": lambda: __import__("jarvis_orb").Orb(120).frame(0.03),
+        "window pictures (PIL.ImageTk)": lambda: __import__("PIL.ImageTk"),
+        "phone QR code (qrcode)": lambda: __import__("qrcode").make("x"),
+        "PC stats (psutil)": lambda: __import__("psutil").cpu_percent(),
+        "voice input (speech_recognition + pyaudio)": lambda: (__import__("speech_recognition"), __import__("pyaudio")),
+        "Windows voice (win32com)": lambda: __import__("win32com.client"),
+        "video maker (fal_client)": lambda: __import__("fal_client"),
+        "screen recorder (imageio_ffmpeg)": lambda: __import__("imageio_ffmpeg").get_ffmpeg_exe(),
+    }
+    for name, fn in checks.items():
+        try:
+            fn()
+            report[name] = "ok"
+        except Exception as e:
+            report[name] = f"FAILED: {type(e).__name__}: {e}"
+            ok = False
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"version": VERSION, "ok": ok, "checks": report}, f, indent=2)
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--selftest":
+        sys.exit(selftest(sys.argv[2]))
     JarvisApp().run()

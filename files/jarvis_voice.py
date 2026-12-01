@@ -139,7 +139,7 @@ def _post(url, headers, body, timeout=25):
         raise VoiceError("couldn't reach the voice service (internet?)") from None
 
 
-def custom_mp3(text, cfg):
+def custom_audio(text, cfg):
     provider, key = cfg.get("provider", "Fish Audio"), (cfg.get("key") or "").strip()
     vid = parse_voice_id(provider, cfg.get("voice_id", ""))
     if not key:
@@ -147,7 +147,7 @@ def custom_mp3(text, cfg):
     if not vid:
         raise VoiceError("no voice picked")
     if provider == "Fish Audio":
-        body = {"text": text, "reference_id": vid, "format": "mp3", "latency": "balanced",
+        body = {"text": text, "reference_id": vid, "format": "wav", "latency": "balanced",
                 "prosody": {"speed": float(cfg.get("speed", 1.0))}}
         try:
             return _post("https://api.fish.audio/v1/tts", {"Authorization": "Bearer " + key}, body)
@@ -159,19 +159,45 @@ def custom_mp3(text, cfg):
                                                             "model": "s2.1-pro-free"}, body)
     body = {"text": text, "model_id": cfg.get("model") or "eleven_flash_v2_5",
             "voice_settings": {"stability": 0.5, "similarity_boost": 0.8}}
-    return _post(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}?output_format=mp3_44100_128",
-                 {"xi-api-key": key, "Accept": "audio/mpeg"}, body)
+    pcm = _post(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}?output_format=pcm_24000",
+                {"xi-api-key": key, "Accept": "audio/pcm"}, body)
+    return ("pcm", pcm)
+
+
+def decode_audio(data):
+    """WAV, raw 24 kHz PCM, or (if the mp3 decoder is available) MP3 -> float samples at RATE.
+    WAV and PCM need nothing extra, so custom voices work even without miniaudio."""
+    import io
+    if isinstance(data, tuple):                      # ("pcm", bytes): 16-bit mono at 24 kHz
+        raw = data[1][: len(data[1]) // 2 * 2]
+        return np.frombuffer(raw, "<i2").astype(np.float32) / 32768
+    if data[:4] == b"RIFF":
+        try:
+            with wave.open(io.BytesIO(data)) as w:
+                ch, sw, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+                frames = w.readframes(n)
+        except Exception:
+            frames = None
+        if frames is not None and sw == 2:
+            x = np.frombuffer(frames[: len(frames) // (2 * ch) * 2 * ch], "<i2").astype(np.float32) / 32768
+            if ch > 1:
+                x = x.reshape(-1, ch).mean(1)
+            if rate != RATE and len(x):
+                x = np.interp(np.arange(0, len(x), rate / RATE), np.arange(len(x)), x).astype(np.float32)
+            return x
+    try:
+        import miniaudio
+        dec = miniaudio.decode(data, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=RATE)
+        return np.array(dec.samples, dtype=np.float32) / 32768
+    except ImportError:
+        raise VoiceError("Jarvis's audio decoder is missing (update Jarvis)") from None
+    except Exception:
+        raise VoiceError("the voice service sent back something that isn't audio") from None
 
 
 def custom_wav(text, cfg):
     """Make a .wav of Jarvis saying `text` in your custom voice. Raises VoiceError with a friendly reason."""
-    import miniaudio
-    mp3 = custom_mp3(text, cfg)
-    try:
-        dec = miniaudio.decode(mp3, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=RATE)
-    except Exception:
-        raise VoiceError("the voice service sent back something that isn't audio") from None
-    x = np.array(dec.samples, dtype=np.float32) / 32768
+    x = decode_audio(custom_audio(text, cfg))
     if not len(x):
         raise VoiceError("the voice came back empty")
     x = np.concatenate([np.zeros(int(RATE * 0.05), np.float32), x])

@@ -48,6 +48,15 @@ jobs:
         if: env.SKIP != '1'
         run: python files/build_exe.py dist build
 
+      - name: Self-test the finished Jarvis.exe (every part must load inside the exe)
+        if: env.SKIP != '1'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\Jarvis.exe" -ArgumentList "--selftest", "$PWD\selftest.json" -Wait -PassThru
+          if (-not (Test-Path selftest.json)) { throw "Jarvis.exe didn't start (exit code $($p.ExitCode))" }
+          Get-Content selftest.json
+          if ($p.ExitCode -ne 0) { throw "Some parts failed to load inside Jarvis.exe (see above)" }
+
       - name: Make the setup zip too (for PCs that prefer building it themselves)
         if: env.SKIP != '1'
         shell: pwsh

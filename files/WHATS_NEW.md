@@ -1,4 +1,4 @@
-- Custom voices: give Jarvis any voice from Fish Audio or ElevenLabs (Settings, Voice, Custom voice, or say "set up a custom voice")
-- Test a voice before you save it, and add Jarvis's holographic effect on top if you like
-- Say "use my custom voice" or "use the normal voice" to switch any time
-- If the custom voice stops working (no credit, no internet), Jarvis tells you why and uses his British voice instead
+- Fixed: custom voices said "No module named '_cffi_backend'". The audio decoder is now packed into Jarvis properly
+- This also fixes the British AI voice, which was quietly falling back to the plain Windows voice
+- Custom voices now download as WAV, so they work even without the mp3 decoder
+- New safety check: every Jarvis build is self-tested on Windows before it's released
