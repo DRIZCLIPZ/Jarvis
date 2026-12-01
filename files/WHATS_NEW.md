@@ -1,4 +1,1 @@
-- Uninstall the free video engine: Settings, Video AI, "UNINSTALL" (or say "uninstall the free video engine")
-- It removes everything it downloaded: the engine, PyTorch, the ~20 GB AI model and its download cache, and tells you how much space was freed
-- Your finished videos are kept, and you can reinstall it any time
-- Also cleans up a half-finished install that failed partway
+- Connect Spotify: the Redirect URI now has its own box with a COPY button, so you can paste it instead of typing it

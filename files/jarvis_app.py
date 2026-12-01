@@ -73,7 +73,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.5.1"                       # update checker compares this
+VERSION = "1.5.2"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -3305,13 +3305,34 @@ class JarvisApp:
         steps = [
             "1. Click OPEN SPOTIFY DEVELOPER below and log in with your Spotify account.",
             "2. Click 'Create app'. Name: Jarvis.  Description: My assistant.",
-            "3. Redirect URI: type exactly   " + spot.REDIRECT_URI + "   and click Add.",
+            "3. Redirect URI: click COPY, paste it in the box (Ctrl+V), and click Add.",
             "4. Tick 'Web API', agree to the terms, and click Save.",
             "5. Open the app's Settings, copy the Client ID, and paste it below.",
             "6. Click CONNECT and press 'Agree' in the browser.",
         ]
-        for st in steps:
+        for i, st in enumerate(steps):
             label(st, 10, WHITE, pady=(0, 4))
+            if i == 2:                     # the Redirect URI, ready to copy (no typing it out)
+                row = tk.Frame(win, bg=BG)
+                row.pack(fill="x", padx=18, pady=(0, 8))
+                uri_var = tk.StringVar(value=spot.REDIRECT_URI)
+                tk.Entry(row, textvariable=uri_var, state="readonly", readonlybackground=PANEL, fg=GOLD, bd=0,
+                         font=("Consolas", 11), highlightthickness=1, highlightbackground=CYAN_DIM,
+                         justify="center").pack(side="left", fill="x", expand=True, ipady=6)
+
+                def copy_uri(btn_holder=[]):
+                    try:
+                        jt.set_clipboard(spot.REDIRECT_URI)
+                    except Exception:
+                        win.clipboard_clear()
+                        win.clipboard_append(spot.REDIRECT_URI)
+                    b = btn_holder[0]
+                    b.config(text="✓ COPIED")
+                    win.after(1800, lambda: b.winfo_exists() and b.config(text="📋 COPY"))
+                holder = []
+                cb = self._button(row, "📋 COPY", lambda: copy_uri(holder))
+                holder.append(cb)
+                cb.pack(side="left", padx=(8, 0))
         self._button(win, "OPEN SPOTIFY DEVELOPER", lambda: webbrowser.open(spot.DEV_DASHBOARD)).pack(
             fill="x", padx=18, pady=(8, 10))
 
