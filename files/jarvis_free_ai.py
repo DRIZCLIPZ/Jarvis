@@ -60,12 +60,15 @@ def _http(url, body=None, headers=None, timeout=120, method=None):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def _tools_openai(tools):
+def _tools_openai(tools, strict_schema=False):
     out = []
     for t in tools or []:
         if "input_schema" in t:                       # skip Claude-only tools like web search
-            out.append({"type": "function", "function": {
-                "name": t["name"], "description": t.get("description", ""), "parameters": t["input_schema"]}})
+            fn = {"name": t["name"], "description": t.get("description", "")}
+            schema = t["input_schema"]
+            if schema.get("properties") or not strict_schema:
+                fn["parameters"] = schema             # Gemini rejects empty parameter lists, so leave those out
+            out.append({"type": "function", "function": fn})
     return out
 
 
@@ -139,7 +142,7 @@ def install_ollama(log=None):
     try:
         r = subprocess.run(["winget", "install", "-e", "--id", "Ollama.Ollama", "--silent",
                             "--accept-package-agreements", "--accept-source-agreements"],
-                           capture_output=True, text=True, timeout=1200,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except FileNotFoundError:
         raise FreeAIError("couldn't find Windows' app installer (winget). Install Ollama from ollama.com, "
@@ -345,7 +348,7 @@ class FreeAI:
             raise FreeAIError("no Gemini key set")
         body = {"model": self.model, "messages": self._convert(system, messages, native=False),
                 "max_tokens": int(max_tokens)}
-        ot = _tools_openai(tools)
+        ot = _tools_openai(tools, strict_schema=True)
         if ot:
             body["tools"] = ot
         for attempt in range(2):

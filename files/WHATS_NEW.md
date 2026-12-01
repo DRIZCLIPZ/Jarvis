@@ -1,5 +1,11 @@
-- FREE AI brain: Settings, "Free AI brain" (or say "use the free brain")
-- Free on your PC: Jarvis installs Ollama and downloads a free AI model by himself. No account, no key, works offline
-- Free online: paste a free Google Gemini key from aistudio.google.com
-- Everything works with the free brains: chatting, opening apps, code, memory, DJ playlists, video prompts
-- Switch any time: "use the free brain", "use gemini", "use claude", or ask "which AI are you using?"
+Bug fixes:
+- "Hello" now gets a greeting instead of a Google search
+- Reminders say it back right: "remind me to publish my update" -> "I'll remind you to publish your update"
+- "Search google for X" searches for X (not "google for X")
+- "Jarvis on my phone" and "game ideas" are understood now
+- Saying just "open", "play", "remind me", "yes" or "no" no longer goes to Google
+- "Which AI are you using?" makes sense when the brain is off
+- The backup from updates no longer sits on your Desktop as Jarvis.old.exe (it's moved out of the way)
+- Leftover half-finished update downloads are cleaned up
+- Free Gemini brain: fixed tools without settings being rejected by Google
+- Free PC brain: installing Ollama can't crash on odd characters from the installer

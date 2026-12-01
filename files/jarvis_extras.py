@@ -769,12 +769,12 @@ def _run_hidden(bat):
 
 def apply_exe_update(new_exe, current_exe):
     """Swaps Jarvis.exe for the new one AFTER Jarvis closes, then starts it again.
-    The old one is kept as Jarvis.old.exe so you can go back. If anything fails, the old one is put back."""
+    The old one is kept (in Jarvis's own folder, not on your Desktop) so you can go back."""
     with open(new_exe, "rb") as f:
         if f.read(2) != b"MZ":
             raise RuntimeError("the downloaded file isn't a Windows app")
     cur = os.path.abspath(current_exe)
-    old = os.path.splitext(cur)[0] + ".old.exe"
+    old = os.path.join(updates_dir(), "Jarvis.previous.exe")
     bat = os.path.join(updates_dir(), "apply_update.bat")
     with open(bat, "w", encoding="utf-8") as f:
         f.write(f"""@echo off
@@ -798,9 +798,30 @@ del "%~f0" >nul 2>&1
     _run_hidden(bat)
 
 
-def previous_exe(current_exe):
-    p = os.path.splitext(os.path.abspath(current_exe))[0] + ".old.exe"
+def previous_exe(current_exe=None):
+    p = os.path.join(updates_dir(), "Jarvis.previous.exe")
     return p if os.path.exists(p) else None
+
+
+def tidy_updates(current_exe=None):
+    """Startup clean-up: moves an old 'Jarvis.old.exe' off the Desktop (older updaters left it there)
+    and deletes half-finished downloads."""
+    import shutil
+    d = updates_dir()
+    if current_exe:
+        stray = os.path.splitext(os.path.abspath(current_exe))[0] + ".old.exe"
+        if os.path.exists(stray):
+            try:
+                shutil.move(stray, os.path.join(d, "Jarvis.previous.exe"))
+            except Exception:
+                pass
+    for f in glob.glob(os.path.join(d, "*.part")) + glob.glob(os.path.join(d, "Jarvis_*.exe")) + \
+            glob.glob(os.path.join(d, "JarvisSetup_*.zip")):
+        try:
+            if time.time() - os.path.getmtime(f) > 3600:
+                os.remove(f)
+        except Exception:
+            pass
 
 
 def rollback_exe(current_exe):
@@ -880,6 +901,14 @@ def make_asset(fal_key, idea, kind="icon", count=2):
         urllib.request.urlretrieve(img["url"], p)
         paths.append(p)
     return paths
+
+
+def you_form(text):
+    """Turns what you said into what Jarvis says back: 'publish my update' -> 'publish your update'."""
+    swaps = {"my": "your", "me": "you", "i": "you", "mine": "yours", "myself": "yourself", "i'm": "you're",
+             "am": "are"}
+    return re.sub(r"\b(my|me|i|mine|myself|i'm|am)\b",
+                  lambda m: swaps[m.group(1).lower()], text, flags=re.I)
 
 
 def time_tint(hour=None):

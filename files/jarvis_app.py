@@ -52,7 +52,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.4.0"                       # update checker compares this
+VERSION = "1.4.1"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -469,6 +469,7 @@ class Brain:
         if rem:
             when, what, kind = rem
             self.app.reminders.add(when, what, kind)
+            what = jx.you_form(what)                    # "publish my update" -> "publish your update"
             say(f"Alarm set {jx.say_time(when)}, sir." if kind == "alarm" else
                 f"Okay, sir. I'll remind you to {what} {jx.say_time(when)}." if not re.match(r"(?:the|my|that)\b", what)
                 else f"Okay, sir. I'll remind you about {what} {jx.say_time(when)}.")
@@ -550,6 +551,8 @@ class Brain:
         # ----- game idea generator -----
         m = re.match(r"(?:give me|generate|suggest|come up with|i need|got any|any)(?: me)? (?:some |a few |(\d+|three|five|ten) )?"
                      r"(?:new |more |cool |good )*(?:update |game |shoe empire )?ideas?(?: for (.+))?", cmd)
+        if not m:
+            m = re.fullmatch(r"()(?:new |more |cool |good |some )*(?:update|game|shoe empire) ideas?", cmd)
         if m and not self.app.ai:
             n = {"three": 3, "five": 5, "ten": 10}.get(m.group(1) or "", None) or (int(m.group(1)) if (m.group(1) or "").isdigit() else 5)
             self.last_ideas = random.sample(jx.IDEAS, min(max(1, n), len(jx.IDEAS)))
@@ -658,7 +661,8 @@ class Brain:
             say("Phone link off, sir.")
             return True
         m = re.fullmatch(r"(?:connect|link|pair) (?:my )?phone|(?:start|turn on|open|enable|show)?(?: the| my)? ?"
-                         r"(?:phone remote|phone link)(?: on)?|(?:control|use) (?:jarvis|you|this) (?:from|on) my phone", cmd)
+                         r"(?:phone remote|phone link)(?: on)?|(?:control|use) (?:jarvis|you|this) (?:from|on) my phone|"
+                         r"(?:put |use |open )?(?:you |jarvis )?on my phone|(?:open |show )?(?:the )?phone(?: remote)?(?: window)?", cmd)
         if m:
             self.app.ui_q.put(("phone", None))
             say(self.app.start_phone_remote())
@@ -726,13 +730,15 @@ class Brain:
                     say("Claude needs a key first, sir. Paste it in Settings.")
                 else:
                     self.app.ui_q.put(("free_ai", None))
-                    say("Opening the free brain settings, sir. Press set up and I'll do the rest.")
+                    say("Opening the free brain settings, sir. " + ("Paste your free Gemini key there." if want == "gemini"
+                                                                     else "Press set up and I'll do the rest."))
                 return True
             self.app._use_brain(want)
             say(f"Switched to {self.app.brain_label()}, sir.")
             return True
         if re.fullmatch(r"(?:which|what) (?:ai|brain|ai brain|model) (?:are you|is this|are you using|do you use)", cmd):
-            say(f"I'm running on {self.app.brain_label()}, sir.")
+            say(f"I'm running on {self.app.brain_label()}, sir." if self.app.ai else
+                "My AI brain is off right now, sir. Say use the free brain to turn on a free one.")
             return True
         if re.fullmatch(r"what version (?:are you|is this|of jarvis is this|do i have)|which version(?: are you)?", cmd):
             say(f"I'm {jx.ver_text(VERSION)}, sir.")
@@ -956,7 +962,8 @@ class Brain:
 
         elif cmd.startswith(("search for ", "search ", "google ")):
             q = cmd[11:] if cmd.startswith("search for ") else cmd.split(" ", 1)[1]
-            say(f"Searching for {q}")
+            q = re.sub(r"^(?:google|the web|the internet|online)\s+(?:for\s+)?|^for\s+", "", q).strip() or q
+            say(f"Searching for {q}, sir.")
             google(q)
 
         elif cmd.startswith("play ") and not (self.app.ai and has(cmd, "and", "then")):
@@ -1021,6 +1028,18 @@ class Brain:
                 + ("And you can ask me anything else." if self.app.ai else
                    "Add an AI key in settings and I can answer any question."))
 
+        elif re.fullmatch(r"(?:hello|hi|hey|yo|sup|hiya|howdy|what'?s up|wassup|good (?:morning|afternoon|evening))(?: there)?", cmd):
+            h = datetime.datetime.now().hour
+            say(f"Good {'morning' if h < 12 else 'afternoon' if h < 18 else 'evening'}, sir. What can I do for you?")
+        elif not self.app.ai and re.fullmatch(r"(?:yes|yeah|yep|yup|sure|ok|okay|no|nah|nope)", cmd):
+            say("Very well, sir." if cmd.startswith("n") else "Yes to what, sir? I wasn't asking anything.")
+        elif not self.app.ai and cmd in ("open", "close", "start", "launch"):
+            say(f"{cmd.capitalize()} what, sir? Try: {cmd} Discord.")
+        elif not self.app.ai and cmd in ("remind me", "set a reminder", "reminder", "set reminder"):
+            say("What should I remind you about, and when? Try: remind me in 10 minutes to drink water.")
+        elif not self.app.ai and cmd in ("play", "resume", "unpause"):
+            r = self._media("resume")
+            say(r or "Playing, sir.")
         elif self.app.ai:
             self.ask_ai(cmd)
         else:
@@ -1727,6 +1746,8 @@ class JarvisApp:
                 self.config.get("last_briefing") != datetime.date.today().isoformat():
             self.root.after(3500, self.briefing)
         self._schedule_update_checks()
+        if getattr(sys, "frozen", False):
+            threading.Thread(target=lambda: jx.tidy_updates(sys.executable), daemon=True).start()
 
     # ---------- extras: reminders, studio, phone, briefing, recorder, assets ----------
     def set_option(self, key, value):
@@ -1742,7 +1763,7 @@ class JarvisApp:
         if kind in ("missed", "missed_alarm"):
             self.ui_q.put(("system", "⏰ Missed while Jarvis was closed: " + text))
             self.jarvis_says("While I was off, an alarm went by, sir." if kind == "missed_alarm"
-                             else "While I was off, you had a reminder: " + text + ", sir.")
+                             else "While I was off, you had a reminder: " + jx.you_form(text) + ", sir.")
             return
         self.ui_q.put(("show", ""))
         if kind == "alarm":
@@ -1753,7 +1774,8 @@ class JarvisApp:
         else:
             self.ui_q.put(("system", "⏰ Reminder: " + text))
             self._beep()
-            self.jarvis_says(("Sir, reminder: " if not text.lower().startswith(("to ", "the ")) else "Sir, a reminder ") + text)
+            spoken = jx.you_form(text)
+            self.jarvis_says(("Sir, reminder: " if not spoken.lower().startswith(("to ", "the ")) else "Sir, a reminder ") + spoken)
 
     def _beep(self, alarm=False):
         def go():
@@ -2124,7 +2146,7 @@ class JarvisApp:
         tk.Label(body, text="No link? You can still drop a JarvisSetup zip in Downloads and I'll offer to install it.",
                  fg=GREY, bg=BG, wraplength=440, justify="left", font=("Segoe UI", 9)).pack(anchor="w", padx=18,
                                                                                          pady=(6, 0))
-        old = jx.previous_exe(sys.executable) if getattr(sys, "frozen", False) else None
+        old = jx.previous_exe() if getattr(sys, "frozen", False) else None
         if old:
             def rollback():
                 try:
