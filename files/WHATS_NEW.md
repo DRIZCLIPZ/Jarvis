@@ -1,4 +1,5 @@
-- Fixed: custom voices said "No module named '_cffi_backend'". The audio decoder is now packed into Jarvis properly
-- This also fixes the British AI voice, which was quietly falling back to the plain Windows voice
-- Custom voices now download as WAV, so they work even without the mp3 decoder
-- New safety check: every Jarvis build is self-tested on Windows before it's released
+- FREE AI brain: Settings, "Free AI brain" (or say "use the free brain")
+- Free on your PC: Jarvis installs Ollama and downloads a free AI model by himself. No account, no key, works offline
+- Free online: paste a free Google Gemini key from aistudio.google.com
+- Everything works with the free brains: chatting, opening apps, code, memory, DJ playlists, video prompts
+- Switch any time: "use the free brain", "use gemini", "use claude", or ask "which AI are you using?"

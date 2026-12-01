@@ -47,8 +47,12 @@ import jarvis_spotify as spot
 import jarvis_dj
 import jarvis_video as jv
 import jarvis_extras as jx
+try:
+    import jarvis_free_ai as jf
+except Exception:
+    jf = None
 
-VERSION = "1.3.1"                       # update checker compares this
+VERSION = "1.4.0"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -709,6 +713,26 @@ class Brain:
             self.app.config["voice"] = DEFAULT_VOICE
             save_config(self.app.config)
             say("Back to my usual voice, sir.")
+            return True
+        if re.fullmatch(r"(?:use|switch to|set up|turn on|give me) (?:the |a |my )?free (?:ai|brain|ai brain|mode)|"
+                        r"(?:use|switch to) (?:ollama|gemini|claude)(?: brain)?", cmd):
+            want = "claude" if "claude" in cmd else "gemini" if "gemini" in cmd else "ollama"
+            cfg = self.app.config
+            ready = {"claude": bool(cfg.get("api_key")), "gemini": bool(cfg.get("gemini_key")),
+                     "ollama": bool(cfg.get("ollama_model"))}[want]
+            if not ready or cmd.startswith("set up"):
+                if want == "claude":
+                    self.app.ui_q.put(("settings", None))
+                    say("Claude needs a key first, sir. Paste it in Settings.")
+                else:
+                    self.app.ui_q.put(("free_ai", None))
+                    say("Opening the free brain settings, sir. Press set up and I'll do the rest.")
+                return True
+            self.app._use_brain(want)
+            say(f"Switched to {self.app.brain_label()}, sir.")
+            return True
+        if re.fullmatch(r"(?:which|what) (?:ai|brain|ai brain|model) (?:are you|is this|are you using|do you use)", cmd):
+            say(f"I'm running on {self.app.brain_label()}, sir.")
             return True
         if re.fullmatch(r"what version (?:are you|is this|of jarvis is this|do i have)|which version(?: are you)?", cmd):
             say(f"I'm {jx.ver_text(VERSION)}, sir.")
@@ -1652,8 +1676,18 @@ class JarvisApp:
             return True
         return open_thing("spotify:")
 
-    def _setup_ai(self, key):
-        self.ai = make_ai(key)
+    def _setup_ai(self, key=None):
+        """Picks the brain: Claude (paid key), free on this PC (Ollama), or free Gemini."""
+        prov = self.config.get("ai_provider", "claude")
+        if key is None:
+            key = self.config.get("api_key", "")
+        if prov == "ollama" and jf:
+            name = self.config.get("ollama_model")
+            self.ai = jf.FreeAI("ollama", model=jf.OLLAMA_MODELS.get(name, (name,))[0] if name else None)
+        elif prov == "gemini" and jf and self.config.get("gemini_key"):
+            self.ai = jf.FreeAI("gemini", key=self.config["gemini_key"], model=self.config.get("gemini_model"))
+        else:
+            self.ai = make_ai(key)
         self.ai_brain = AIBrain(self.ai, self.memory, self.brain,
                                 self.config.get("model", DEFAULT_MODEL),
                                 self.config.get("web_search", True)) if self.ai else None
@@ -1679,8 +1713,8 @@ class JarvisApp:
         h = datetime.datetime.now().hour
         part = "morning" if h < 12 else "afternoon" if h < 18 else "evening"
         self.jarvis_says(f"Good {part}, sir. JARVIS is online and ready.")
-        self._log("system", (f"AI brain: ONLINE  ·  {len(self.memory.facts)} memories loaded") if self.ai else
-                  "AI brain: off. Click ⚙ SETTINGS to add your AI key.")
+        self._log("system", (f"AI brain: ONLINE ({self.brain_label()})  ·  {len(self.memory.facts)} memories loaded")
+                  if self.ai else "AI brain: off. Click ⚙ SETTINGS to add a key, or pick the FREE AI brain.")
         self._log("system", "Type 'help' to see what I can do.")
         if self.config.get("always_listen", True) and not self.listening:
             if "always_listen" not in self.config:
@@ -2549,7 +2583,10 @@ class JarvisApp:
                 anchor="w", padx=20, pady=pady)
 
         label("SETTINGS", 16, CYAN, True, (16, 10))
-        label("🧠  AI brain key (Anthropic API key)", bold=True)
+        label("🧠  AI brain: " + (self.brain_label() if self.ai else "off"), bold=True)
+        self._button(win, "🆓  FREE AI BRAIN (NO MONEY NEEDED)", lambda: self._open_free_ai(top)).pack(
+            fill="x", padx=20, pady=(2, 10))
+        label("Or the smartest brain: Claude (Anthropic API key)", bold=True)
         label("Get one at console.anthropic.com (ask a parent, it costs a little money). "
               "It's saved only on this PC.", 9, GREY, pady=(0, 6))
 
@@ -2667,6 +2704,8 @@ class JarvisApp:
             self.config["voice"] = voice_var.get()
             self.voice.offline_until = 0
             key = key_var.get().strip()
+            if key and key != self.config.get("api_key"):
+                self.config["ai_provider"] = "claude"          # you just pasted a Claude key: use it
             self.config["api_key"] = key
             self.config["model"] = model_var.get()
             self.config["web_search"] = web_var.get()
@@ -2688,6 +2727,149 @@ class JarvisApp:
                 self._log("system", "Start with Windows: " + ("ON" if start_var.get() else "OFF"))
 
         self._button(win, "SAVE", save).pack(fill="x", padx=20, pady=(18, 0))
+
+    def brain_label(self):
+        ai = self.ai
+        if ai is None:
+            return "off"
+        if jf and isinstance(ai, jf.FreeAI):
+            return ai.label
+        return "Claude"
+
+    def _use_brain(self, provider, **cfg):
+        self.config["ai_provider"] = provider
+        self.config.update(cfg)
+        try:
+            save_config(self.config)
+        except Exception:
+            pass
+        self._setup_ai()
+
+    def _open_free_ai(self, parent=None):
+        """Free AI brain: runs on this PC (Ollama) or Google's free Gemini key."""
+        if not jf:
+            self._log("system", "The free AI part is missing. Update Jarvis.")
+            return
+        win = tk.Toplevel(parent or self.root)
+        win.title("Free AI brain")
+        win.configure(bg=BG)
+        self._fit(win, 520, 720)
+        win.transient(parent or self.root)
+        try:
+            win.iconbitmap(resource("jarvis.ico"))
+        except Exception:
+            pass
+        body = self._scroll_body(win)
+        st = {"msg": "", "done": 0, "total": 0, "busy": False, "color": GREY}
+
+        def label(text, size=10, color=WHITE, bold=False, pady=(0, 0)):
+            tk.Label(body, text=text, fg=color, bg=BG, justify="left", wraplength=460,
+                     font=("Segoe UI", size, "bold" if bold else "normal")).pack(anchor="w", padx=18, pady=pady)
+
+        label("🆓  FREE AI BRAIN", 15, CYAN, True, (14, 2))
+        label("Now using: " + self.brain_label(), 9, GREY, pady=(0, 8))
+
+        # ---- option 1: on this PC ----
+        label("💻  Free on my PC  (recommended)", 12, GOLD, True, (6, 0))
+        label("Runs a free AI model on your own computer with Ollama. No account, no key, no money, and it works "
+              "offline. It's not as smart as Claude, and it's slower on PCs without a good graphics card. "
+              "The first setup downloads the AI (a few GB).", 9, GREY, pady=(0, 6))
+        m_var = tk.StringVar(value=self.config.get("ollama_model") if self.config.get("ollama_model") in jf.OLLAMA_MODELS
+                             else jf.pick_ollama_model())
+        self._dropdown(body, m_var, jf.OLLAMA_MODELS.keys()).pack_configure(padx=18)
+        bar = tk.Canvas(body, height=10, bg=PANEL, highlightthickness=0)
+        fill = bar.create_rectangle(0, 0, 0, 10, fill=GOLD, width=0)
+        status = tk.Label(body, text="", fg=GREY, bg=BG, font=("Segoe UI", 10, "bold"), wraplength=460, justify="left")
+
+        def setup_local():
+            if st["busy"]:
+                return
+            name = m_var.get()
+            model = jf.OLLAMA_MODELS[name][0]
+            st.update(busy=True, msg="Getting ready…", done=0, total=0, color=GREY)
+
+            def work():
+                try:
+                    if not jf.ollama_running():
+                        if not jf.ollama_installed():
+                            if not IS_WINDOWS:
+                                raise jf.FreeAIError("this only works on Windows")
+                            st["msg"] = "Installing Ollama, the free AI engine (2-5 minutes)…"
+                            jf.install_ollama()
+                        st["msg"] = "Starting Ollama…"
+                        if not jf.start_ollama(wait=40):
+                            raise jf.FreeAIError("Ollama is installed but didn't start. Restart your PC, then press SET UP again")
+                    if not jf.ollama_has(model):
+                        def prog(d, t, s):
+                            st.update(done=d, total=t,
+                                      msg=f"Downloading the AI… {d / 2 ** 30:.1f} of {t / 2 ** 30:.1f} GB" if t
+                                      else (s.capitalize() + "…" if s else "Downloading…"))
+                        jf.pull_ollama(model, prog, cancel=lambda: getattr(self, "_quit", False))
+                    st.update(msg="Testing the free brain…", total=0)
+                    reply = jf.test_brain(jf.FreeAI("ollama", model=model))
+                    self._use_brain("ollama", ollama_model=name)
+                    st.update(msg=f"✓ Free brain online! It said: \"{reply[:80]}\"", color=GOLD)
+                    self.jarvis_says("Free AI brain online, sir. Running right here on your PC.")
+                except Exception as e:
+                    st.update(msg="✗ " + str(e)[:1].upper() + str(e)[1:], color=ORANGE)
+                finally:
+                    st["busy"] = False
+            threading.Thread(target=work, daemon=True).start()
+        self._button(body, "⬇  SET UP & USE THE FREE PC BRAIN", setup_local).pack(fill="x", padx=18, pady=(8, 0))
+        bar.pack(fill="x", padx=18, pady=(8, 0))
+        status.pack(anchor="w", padx=18, pady=(6, 0))
+
+        # ---- option 2: Gemini ----
+        label("🌐  Free online (Google Gemini)", 12, GOLD, True, (18, 0))
+        label("Smarter than the PC brain and fast on any computer, but needs internet and a free key from "
+              "aistudio.google.com (Get API key). It needs a Google account, so ask a parent if you need to. "
+              "The free plan has a daily limit.", 9, GREY, pady=(0, 6))
+        g_var = tk.StringVar(value=self.config.get("gemini_key", ""))
+        tk.Entry(body, textvariable=g_var, show="•", bg=PANEL, fg=WHITE, bd=0, insertbackground=CYAN,
+                 font=("Consolas", 10), highlightthickness=1, highlightbackground=CYAN_DIM,
+                 highlightcolor=CYAN).pack(fill="x", padx=18, ipady=6)
+
+        def use_gemini():
+            key = g_var.get().strip()
+            if len(key) < 20:
+                st.update(msg="Paste your Gemini key first (it starts with AIza…).", color=ORANGE)
+                return
+            st.update(busy=True, msg="Testing your Gemini key…", total=0, color=GREY)
+
+            def work():
+                try:
+                    c = jf.FreeAI("gemini", key=key)
+                    reply = jf.test_brain(c)
+                    self._use_brain("gemini", gemini_key=key, gemini_model=c.model)
+                    st.update(msg=f"✓ Gemini brain online! It said: \"{reply[:80]}\"", color=GOLD)
+                    self.jarvis_says("Gemini brain online, sir.")
+                except Exception as e:
+                    st.update(msg="✗ " + str(e)[:1].upper() + str(e)[1:], color=ORANGE)
+                finally:
+                    st["busy"] = False
+            threading.Thread(target=work, daemon=True).start()
+        self._button(body, "✓  TEST & USE GEMINI", use_gemini).pack(fill="x", padx=18, pady=(8, 0))
+
+        if self.config.get("api_key") and self.config.get("ai_provider", "claude") != "claude":
+            def back():
+                self._use_brain("claude")
+                st.update(msg="✓ Back on Claude.", color=GOLD)
+                self.jarvis_says("Claude brain back online, sir.")
+            self._button(body, "↩  USE CLAUDE AGAIN (PAID KEY)", back).pack(fill="x", padx=18, pady=(16, 0))
+        self._button(body, "CLOSE", win.destroy).pack(fill="x", padx=18, pady=(10, 14))
+
+        def refresh():
+            try:
+                if not win.winfo_exists():
+                    return
+                status.config(text=st["msg"], fg=st["color"])
+                w = max(1, bar.winfo_width())
+                frac = st["done"] / st["total"] if st["total"] else 0
+                bar.coords(fill, 0, 0, int(w * frac), 10)
+            except Exception:
+                return
+            win.after(200, refresh)
+        refresh()
 
     def _open_custom_voice(self, parent=None, voice_var=None):
         """Give Jarvis any voice from Fish Audio or ElevenLabs (your own key)."""
@@ -3955,6 +4137,10 @@ class JarvisApp:
                         pass
             elif kind == "custom_voice":
                 self._open_custom_voice()
+            elif kind == "free_ai":
+                self._open_free_ai()
+            elif kind == "settings":
+                self._open_settings()
             elif kind == "update_badge":
                 try:
                     self.version_lbl.config(text=f"⬆ {jx.ver_text(text)} ready  ·  Version {VERSION_SHORT}", fg=GOLD)
@@ -4108,6 +4294,7 @@ def selftest(out_path):
             open(resource("selftest.mp3"), "rb").read(), nchannels=1, sample_rate=24000).samples[:1],
         "neural voice (edge_tts)": lambda: __import__("edge_tts").Communicate,
         "custom voices": lambda: __import__("jarvis_voice").decode_audio(("pcm", b"\0\0" * 10)),
+        "free AI brain": lambda: __import__("jarvis_free_ai").FreeAI("ollama", model="qwen3:4b").label,
         "AI brain (anthropic)": lambda: __import__("anthropic").Anthropic,
         "galaxy (numpy + Pillow)": lambda: __import__("jarvis_galaxy").Galaxy(320, 240).frame(0.03),
         "core (orb)": lambda: __import__("jarvis_orb").Orb(120).frame(0.03),
