@@ -135,8 +135,8 @@ def _post(url, headers, body, timeout=25):
                           403: "that key isn't allowed to use this voice", 404: "that voice wasn't found",
                           422: "that voice ID looks wrong", 429: "too many voice requests, slow down"}
                          .get(e.code, f"voice service error {e.code}") + (f" ({msg[:120]})" if msg else "")) from None
-    except (urllib.error.URLError, OSError):
-        raise VoiceError("couldn't reach the voice service (internet?)") from None
+    except (urllib.error.URLError, OSError) as e:
+        raise VoiceError("couldn't reach the voice service (" + str(getattr(e, "reason", e))[:100] + ")") from None
 
 
 def custom_audio(text, cfg):

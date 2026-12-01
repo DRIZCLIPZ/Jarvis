@@ -1,11 +1,3 @@
-Bug fixes:
-- "Hello" now gets a greeting instead of a Google search
-- Reminders say it back right: "remind me to publish my update" -> "I'll remind you to publish your update"
-- "Search google for X" searches for X (not "google for X")
-- "Jarvis on my phone" and "game ideas" are understood now
-- Saying just "open", "play", "remind me", "yes" or "no" no longer goes to Google
-- "Which AI are you using?" makes sense when the brain is off
-- The backup from updates no longer sits on your Desktop as Jarvis.old.exe (it's moved out of the way)
-- Leftover half-finished update downloads are cleaned up
-- Free Gemini brain: fixed tools without settings being rejected by Google
-- Free PC brain: installing Ollama can't crash on odd characters from the installer
+- Fixed: free Gemini brain saying "Couldn't reach Gemini" on some PCs. Jarvis now carries its own up-to-date list of
+  website security certificates, so Google (and Fish Audio, ElevenLabs, weather) connect even when Windows hasn't downloaded them yet
+- When something can't connect, Jarvis now tells you the real reason (blocked network, certificate, no internet, too slow)

@@ -22,6 +22,27 @@ import webbrowser
 # apps Jarvis opens (including a new Jarvis after an update) must not inherit this exe's temp-folder settings
 os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
 
+
+def _setup_https():
+    """Trust both Windows' certificates AND a built-in up-to-date list (certifi).
+    Windows only downloads some website certificates when Edge first visits a site, so without this
+    some services (like Google Gemini) can fail with 'certificate verify failed' on some PCs."""
+    try:
+        import ssl
+        import urllib.request
+        ctx = ssl.create_default_context()
+        try:
+            import certifi
+            ctx.load_verify_locations(certifi.where())
+        except Exception:
+            pass
+        urllib.request.install_opener(urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx)))
+    except Exception:
+        pass
+
+
+_setup_https()
+
 # ---------- optional libraries (the app still opens without them) ----------
 try:
     import pyttsx3
@@ -52,7 +73,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.4.1"                       # update checker compares this
+VERSION = "1.4.2"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -4308,6 +4329,16 @@ class JarvisApp:
         self.root.mainloop()
 
 
+def _selftest_reach():
+    import urllib.error
+    import urllib.request
+    try:
+        urllib.request.urlopen("https://generativelanguage.googleapis.com/v1beta/openai/models", timeout=20)
+    except urllib.error.HTTPError:
+        return True          # Google answered (it says 'no key'), so the secure connection works
+    return True
+
+
 def selftest(out_path):
     """Run by the GitHub build robot on the finished Jarvis.exe: checks every part loads inside the exe."""
     report, ok = {}, True
@@ -4317,6 +4348,8 @@ def selftest(out_path):
         "neural voice (edge_tts)": lambda: __import__("edge_tts").Communicate,
         "custom voices": lambda: __import__("jarvis_voice").decode_audio(("pcm", b"\0\0" * 10)),
         "free AI brain": lambda: __import__("jarvis_free_ai").FreeAI("ollama", model="qwen3:4b").label,
+        "web certificates (certifi)": lambda: open(__import__("certifi").where()).read(100),
+        "reach Google Gemini over HTTPS": _selftest_reach,
         "AI brain (anthropic)": lambda: __import__("anthropic").Anthropic,
         "galaxy (numpy + Pillow)": lambda: __import__("jarvis_galaxy").Galaxy(320, 240).frame(0.03),
         "core (orb)": lambda: __import__("jarvis_orb").Orb(120).frame(0.03),

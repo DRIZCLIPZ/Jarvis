@@ -60,6 +60,23 @@ def _http(url, body=None, headers=None, timeout=120, method=None):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+def _why(e):
+    """A short, useful reason for a network error (so the message isn't just 'internet?')."""
+    r = getattr(e, "reason", e)
+    t = f"{type(r).__name__}: {r}"
+    if "CERTIFICATE" in t.upper() or "SSL" in t.upper():
+        return "a security certificate problem (" + str(r)[:90] + "). Update Jarvis, or open google.com in Edge once"
+    if "timed out" in t.lower() or "timeout" in t.lower():
+        return "it took too long to answer (slow or blocked internet)"
+    if "getaddrinfo" in t or "Name or service" in t or "11001" in t:
+        return "your PC couldn't find Google's server (no internet, or it's blocked on this network)"
+    if "refused" in t.lower() or "10061" in t:
+        return "the connection was refused (a firewall, VPN or parental control might be blocking it)"
+    if "reset" in t.lower() or "10054" in t or "forcibly closed" in t:
+        return "the connection was cut off (a firewall, VPN or parental control might be blocking it)"
+    return t[:140]
+
+
 def _tools_openai(tools, strict_schema=False):
     out = []
     for t in tools or []:
@@ -312,7 +329,7 @@ class FreeAI:
             else:
                 raise FreeAIError(f"the free AI engine had a problem: {msg[:160]}") from None
         except (urllib.error.URLError, OSError) as e:
-            raise FreeAIError(f"couldn't reach the free AI engine ({e})") from None
+            raise FreeAIError("couldn't reach the free AI engine: " + _why(e)) from None
         m = d.get("message") or {}
         calls = []
         for c in m.get("tool_calls") or []:
@@ -370,8 +387,8 @@ class FreeAI:
                     raise FreeAIError("the free Gemini limit is used up for now. Try again in a minute "
                                       "(or tomorrow if it's the daily limit)") from None
                 raise FreeAIError(f"Gemini error {e.code}: {msg[:160]}") from None
-            except (urllib.error.URLError, OSError):
-                raise FreeAIError("couldn't reach Gemini (internet?)") from None
+            except (urllib.error.URLError, OSError) as e:
+                raise FreeAIError("couldn't reach Gemini: " + _why(e)) from None
         ch = (d.get("choices") or [{}])[0]
         m = ch.get("message") or {}
         calls = []
