@@ -118,7 +118,7 @@ def build_mix(sp, picker=None, mood="", size=30, allow_explicit=False, log=None)
         extra = []
         for a in artists[:8]:
             try:
-                add(sp.artist_top_tracks(a["id"])[:4], extra)
+                add(sp.artist_top_tracks(a["id"], a.get("name"))[:4], extra)
             except Exception:
                 pass
         pool = favourites[:]

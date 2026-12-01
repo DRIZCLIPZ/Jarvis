@@ -130,7 +130,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.5.3"                       # update checker compares this
+VERSION = "1.5.4"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -1512,7 +1512,14 @@ class Brain:
                 return "Please reconnect Spotify in settings once, sir, so I can make playlists."
             if str(e) == "NO_HISTORY":
                 return "I don't know your taste yet, sir. Listen to a few songs and like some, then ask again."
-            return "Spotify wouldn't let me make the playlist just now, sir."
+            if str(e) == "PREMIUM":
+                return ("Spotify now only lets apps work for accounts with Spotify Premium, sir. The account you "
+                        "made the Spotify app with needs Premium.")
+            self.app.ui_q.put(("system", "🎵 Spotify said: " + str(e)[:200]))
+            if str(e).startswith("403"):
+                return ("Spotify refused, sir. Spotify limits new apps, so check that the Spotify account you connected "
+                        "is the one you made the app with, and press Disconnect then Connect in Spotify settings.")
+            return "Spotify wouldn't let me make the playlist just now, sir. The reason is in the chat."
         except Exception:
             return "Something went wrong making the playlist, sir."
         finally:

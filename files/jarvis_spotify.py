@@ -179,7 +179,7 @@ class Spotify:
             msg = e.read().decode(errors="replace")
             if e.code == 404 and "NO_ACTIVE_DEVICE" in msg or (e.code == 404 and "device" in msg.lower()):
                 raise SpotifyError("NO_DEVICE")
-            if e.code == 403 and "PREMIUM" in msg.upper():
+            if e.code == 403 and ("PREMIUM" in msg.upper() or "subscription" in msg.lower()):
                 raise SpotifyError("PREMIUM")
             if e.code in (401, 403) and "scope" in msg.lower():
                 raise SpotifyError("RECONNECT")
@@ -281,7 +281,7 @@ class Spotify:
             return self._explicit_msg(query) if self._blocked else f"I couldn't find {query} on Spotify, sir."
         if kind == "artist" and not self.allow_explicit:
             # play the artist's clean songs instead of everything
-            uris = [t["uri"] for t in self._clean(self.artist_top_tracks(item["id"]))]
+            uris = [t["uri"] for t in self._clean(self.artist_top_tracks(item["id"], item.get("name")))]
             if not uris:
                 return f"All of {item['name']}'s top songs are explicit, sir. You can turn on explicit songs in settings."
             self._player("PUT", "/me/player/play", body={"uris": uris})
@@ -369,9 +369,36 @@ class Spotify:
     def saved_tracks(self, limit=50):
         return self._items("/me/tracks", {"limit": limit}, "track")
 
-    def artist_top_tracks(self, artist_id):
-        res = self._api("GET", f"/artists/{artist_id}/top-tracks", {"market": self.data.get("country", "US")})
-        return res.get("tracks", []) or []
+    def search_tracks(self, query, pages=2):
+        """Up to 10 x pages songs (Spotify now gives at most 10 per search)."""
+        out = []
+        for p in range(pages):
+            res = self._api("GET", "/search", {"q": query, "type": "track", "limit": 10, "offset": p * 10})
+            items = [i for i in (res.get("tracks") or {}).get("items", []) if i]
+            out += items
+            if len(items) < 10:
+                break
+        return out
+
+    def artist_top_tracks(self, artist_id, name=None):
+        """An artist's popular songs. Spotify removed the 'top tracks' feature for apps made after
+        February 2026, so if it's refused, search for the artist's songs instead."""
+        if not self.data.get("no_top_tracks"):
+            try:
+                res = self._api("GET", f"/artists/{artist_id}/top-tracks", {"market": self.data.get("country", "US")})
+                return res.get("tracks", []) or []
+            except SpotifyError as e:
+                if not str(e).startswith(("403", "404")):
+                    raise
+                self.data["no_top_tracks"] = True          # remember: don't ask again
+        if not name:
+            try:
+                name = self._api("GET", f"/artists/{artist_id}").get("name")
+            except SpotifyError:
+                return []
+        tracks = self.search_tracks(f'artist:"{name}"')
+        mine = [t for t in tracks if any(a.get("id") == artist_id for a in t.get("artists", []))]
+        return sorted(mine or tracks, key=lambda t: -int(t.get("popularity") or 0))
 
     def user_id(self):
         if not self.data.get("user_id"):
@@ -382,10 +409,22 @@ class Spotify:
         return self.data["user_id"]
 
     def create_playlist(self, name, description, uris):
-        pl = self._api("POST", f"/users/{self.user_id()}/playlists",
-                       body={"name": name, "description": description, "public": False})
+        """Uses Spotify's new playlist endpoints (Feb 2026), and the old ones for older apps."""
+        body = {"name": name, "description": description, "public": False}
+        try:
+            pl = self._api("POST", "/me/playlists", body=body)
+        except SpotifyError as e:
+            if not str(e).startswith(("404", "405")):
+                raise
+            pl = self._api("POST", f"/users/{self.user_id()}/playlists", body=body)
         for i in range(0, len(uris), 100):
-            self._api("POST", f"/playlists/{pl['id']}/tracks", body={"uris": uris[i:i + 100]})
+            chunk = {"uris": uris[i:i + 100]}
+            try:
+                self._api("POST", f"/playlists/{pl['id']}/items", body=chunk)
+            except SpotifyError as e:
+                if not str(e).startswith(("404", "405")):
+                    raise
+                self._api("POST", f"/playlists/{pl['id']}/tracks", body=chunk)
         return pl
 
     def play_context(self, uri):
@@ -396,7 +435,12 @@ class Spotify:
         item = cur.get("item") if cur else None
         if not item:
             return "Nothing is playing to like, sir."
-        self._api("PUT", "/me/tracks", {"ids": item["id"]})
+        try:
+            self._api("PUT", "/me/library", {"uris": item["uri"]})          # new way (Feb 2026)
+        except SpotifyError as e:
+            if not str(e).startswith(("403", "404", "405")):
+                raise
+            self._api("PUT", "/me/tracks", {"ids": item["id"]})
         return f"Added {item['name']} to your liked songs, sir."
 
 
