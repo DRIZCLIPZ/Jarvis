@@ -43,6 +43,63 @@ def _setup_https():
 
 _setup_https()
 
+
+def _isolate_child_processes():
+    """Jarvis.exe tells Windows to load its helper files from its temporary folder (_MEI...). Windows passes that
+    on to every app Jarvis opens (Discord, Spotify, Ollama...), and those apps then hold Jarvis's files open,
+    so when Jarvis closes Windows can't delete the folder: "Failed to remove temporary directory".
+    Fix: switch that setting off just while starting another program, then switch it back on."""
+    if not (getattr(sys, "frozen", False) and platform.system() == "Windows"):
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        mei = getattr(sys, "_MEIPASS", None)
+        lock = threading.RLock()
+
+        def run_clean(fn, *a, **kw):
+            with lock:
+                k32.SetDllDirectoryW(None)
+                try:
+                    return fn(*a, **kw)
+                finally:
+                    if mei:
+                        k32.SetDllDirectoryW(mei)
+
+        orig_exec = subprocess.Popen._execute_child
+
+        def _execute_child(self, *a, **kw):
+            return run_clean(orig_exec, self, *a, **kw)
+        subprocess.Popen._execute_child = _execute_child
+        orig_start = os.startfile
+
+        def startfile(*a, **kw):
+            return run_clean(orig_start, *a, **kw)
+        os.startfile = startfile
+    except Exception:
+        pass
+
+
+def _clean_old_temp_folders():
+    """Each time Jarvis.exe runs it unpacks into a temp folder (~200 MB). Delete leftovers from older runs."""
+    if not getattr(sys, "frozen", False):
+        return
+    import shutil
+    import tempfile
+    mine = os.path.normcase(os.path.abspath(getattr(sys, "_MEIPASS", "") or ""))
+    for d in glob.glob(os.path.join(tempfile.gettempdir(), "_MEI*")):
+        try:
+            if os.path.normcase(os.path.abspath(d)) == mine or time.time() - os.path.getmtime(d) < 3600:
+                continue
+            if not os.path.exists(os.path.join(d, "jarvis.ico")):        # only Jarvis's own leftovers
+                continue
+            shutil.rmtree(d, ignore_errors=True)
+        except Exception:
+            pass
+
+
+_isolate_child_processes()
+
 # ---------- optional libraries (the app still opens without them) ----------
 try:
     import pyttsx3
@@ -73,7 +130,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.5.2"                       # update checker compares this
+VERSION = "1.5.3"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -1908,7 +1965,8 @@ class JarvisApp:
             self.root.after(3500, self.briefing)
         self._schedule_update_checks()
         if getattr(sys, "frozen", False):
-            threading.Thread(target=lambda: jx.tidy_updates(sys.executable), daemon=True).start()
+            threading.Thread(target=lambda: (jx.tidy_updates(sys.executable), _clean_old_temp_folders()),
+                             daemon=True).start()
 
     # ---------- extras: reminders, studio, phone, briefing, recorder, assets ----------
     def set_option(self, key, value):
@@ -4582,6 +4640,8 @@ def selftest(out_path):
         "free AI brain": lambda: __import__("jarvis_free_ai").FreeAI("ollama", model="qwen3:4b").label,
         "web certificates (certifi)": lambda: open(__import__("certifi").where()).read(100),
         "reach Google Gemini over HTTPS": _selftest_reach,
+        "start other programs": lambda: subprocess.run(["cmd", "/c", "exit 0"], timeout=30,
+                                                       creationflags=0x08000000).returncode == 0 or 1 / 0,
         "AI brain (anthropic)": lambda: __import__("anthropic").Anthropic,
         "galaxy (numpy + Pillow)": lambda: __import__("jarvis_galaxy").Galaxy(320, 240).frame(0.03),
         "core (orb)": lambda: __import__("jarvis_orb").Orb(120).frame(0.03),
