@@ -73,7 +73,7 @@ try:
 except Exception:
     jf = None
 
-VERSION = "1.5.0"                       # update checker compares this
+VERSION = "1.5.1"                       # update checker compares this
 DEFAULT_UPDATE_REPO = "DRIZCLIPZ/Jarvis"       # where updates come from (GitHub releases)
 VERSION_SHORT = ".".join(VERSION.split(".")[:2])   # shown as "Version 1.0"
 try:
@@ -540,6 +540,8 @@ class Brain:
                         self.say(jx.explain_error(payload))
                 elif kind == "update":
                     self.say(self.app.install_update(payload))
+                elif kind == "uninstall_video":
+                    self.say(self.app.uninstall_free_engine(confirmed=True))
                 return True
             if re.match(r"(?:no|nah|nope|not now|maybe later|no thanks|n|later|cancel|stop)\b", raw):
                 self.say({"dj": "Very well, sir. Just say DJ mode whenever you're ready.",
@@ -847,6 +849,10 @@ class Brain:
         if re.fullmatch(r"(?:install|set up|setup|download|get) (?:the )?(?:free )?(?:video engine|free video(?: engine| maker)?|"
                         r"free videos|ltx(?: video)?)", cmd):
             say(self.app.install_free_engine())
+            return True
+        if re.fullmatch(r"(?:uninstall|remove|delete|get rid of) (?:the )?(?:free )?(?:video engine|video maker|"
+                        r"video generator|free video(?: engine| maker)?|ltx(?: video)?)(?: program| app)?", cmd):
+            say(self.app.uninstall_free_engine())
             return True
         if re.fullmatch(r"(?:open |show |launch )?(?:the )?(?:video studio|video maker|jarvis video studio)", cmd):
             self.app.ui_q.put(("studio", None))
@@ -1755,6 +1761,31 @@ class JarvisApp:
         threading.Thread(target=wait, daemon=True).start()
         return (msg + " I've started the installer in a new window. It downloads about 23 gigabytes, "
                 "so it can take a while. I'll tell you when it's done, sir.")
+
+    def uninstall_free_engine(self, confirmed=False):
+        if not jv.engine_present():
+            return "The free video engine isn't installed, sir. Nothing to remove."
+        if self.rendering:
+            return "I'm rendering a video right now, sir. Try again when it's done."
+        if not confirmed:
+            gb = jv.engine_size_gb()
+            self.brain.pending = ("uninstall_video", time.time(), None)
+            return (f"The free video engine is using {gb:.1f} gigabytes, sir. Shall I uninstall it? "
+                    "Your finished videos are kept.")
+
+        def work():
+            try:
+                gb = jv.uninstall_engine(lambda t: self.ui_q.put(("system", "🗑 " + t)))
+                if self.config.get("video_provider") == "local":
+                    self.config["video_provider"] = "auto"
+                    save_config(self.config)
+                self.ui_q.put(("system", f"🗑 Free video engine removed. {gb:.1f} GB freed."))
+                self.jarvis_says(f"Done, sir. The free video engine is gone and {gb:.0f} gigabytes are free again. "
+                                 "You can reinstall it any time.")
+            except Exception as e:
+                self.jarvis_says(f"I couldn't remove all of it, sir. {e}")
+        threading.Thread(target=work, daemon=True).start()
+        return "Uninstalling the free video engine, sir. This takes a minute."
 
     # ---------- DJ mode ----------
     def dj_enter(self):
@@ -3356,6 +3387,19 @@ class JarvisApp:
             self._button(free_row, "⬇ INSTALL FREE VIDEO ENGINE",
                          lambda: self._log("system", "🎬 " + self.install_free_engine())).pack(side="left", fill="x",
                                                                                             expand=True)
+        if jv.engine_present():
+            def uninstall():
+                from tkinter import messagebox
+                gb = jv.engine_size_gb()
+                if messagebox.askyesno("Uninstall free video engine",
+                                       f"Remove the free video engine from this PC?\n\nThis frees about {gb:.1f} GB "
+                                       "(the engine, PyTorch and the AI model). Your finished videos are kept, "
+                                       "and you can reinstall it any time.", parent=win):
+                    self._log("system", "🗑 " + self.uninstall_free_engine(confirmed=True))
+                    win.destroy()
+            self._button(free_row, "🗑 UNINSTALL" + ("" if jv.engine_installed() else " (UNFINISHED INSTALL)"),
+                         uninstall).pack(side="left", fill="x", expand=True,
+                                         padx=(8, 0) if not jv.engine_installed() else 0)
         label("No NVIDIA card? Pick 'FREE: Kling website' below. Jarvis writes the prompt, you paste it "
               "on Kling's site and use its free daily credits.", 9, GREY, pady=(2, 10))
 

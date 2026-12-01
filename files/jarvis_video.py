@@ -434,6 +434,82 @@ def pc_check():
     return True, f"Your {name} ({vram:g} GB) can run free videos.{ram_note}"
 
 
+def engine_present():
+    """True if anything of the free engine is on the PC (also a half-finished install)."""
+    return os.path.isdir(engine_dir())
+
+
+def engine_size_gb():
+    total = 0
+    for root, _, files in os.walk(engine_dir()):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return total / 1e9
+
+
+def uninstall_engine(progress=lambda s: None):
+    """Removes the free video engine completely: its private Python, PyTorch, the ~20 GB AI model, and the
+    download cache it filled. Your finished videos (in Videos/Jarvis Videos) are NOT touched.
+    Returns the number of GB freed."""
+    import shutil
+    import subprocess
+    d = engine_dir()
+    if not os.path.isdir(d):
+        return 0.0
+    gb = engine_size_gb()
+    # 1. stop anything still running from the engine (an unfinished video or the installer)
+    try:
+        import psutil
+        low = os.path.normcase(os.path.abspath(d))
+        for p in psutil.process_iter(["exe", "cmdline"]):
+            try:
+                exe = os.path.normcase(p.info.get("exe") or "")
+                cmd = os.path.normcase(" ".join(p.info.get("cmdline") or []))
+                if exe.startswith(low) or low in cmd:
+                    p.kill()
+            except Exception:
+                pass
+        time.sleep(1)
+    except Exception:
+        pass
+    # 2. mark it as not installed first, so Jarvis stops offering it even if a file is stuck
+    try:
+        os.remove(os.path.join(d, "installed.ok"))
+    except OSError:
+        pass
+    # 3. empty pip's download cache (PyTorch alone leaves ~3 GB there)
+    py = engine_python()
+    if os.path.exists(py):
+        progress("Clearing the download cache...")
+        try:
+            subprocess.run([py, "-m", "pip", "cache", "purge"], capture_output=True, timeout=300,
+                           creationflags=0x08000000)
+        except Exception:
+            pass
+    # 4. delete the engine folder (models included)
+    progress("Deleting the engine and its AI model...")
+
+    def force(func, path, _exc):                     # read-only files: make writable, try again
+        try:
+            os.chmod(path, 0o666)
+            func(path)
+        except Exception:
+            pass
+    for _ in range(3):
+        shutil.rmtree(d, onerror=force)
+        if not os.path.exists(d):
+            break
+        time.sleep(1.5)
+    if os.path.exists(d):
+        left = engine_size_gb()
+        raise VideoError(f"Most of it is gone, but {left:.1f} GB is still in use. Restart your PC and say "
+                         "uninstall the free video engine again to finish.")
+    return gb
+
+
 def write_installer(worker_src):
     """Creates the one-click installer .bat for the free engine and returns its path."""
     d = engine_dir()

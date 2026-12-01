@@ -1,6 +1,4 @@
-- Jarvis talks much sooner: he starts speaking as soon as the AI has written the FIRST sentence, instead of waiting for the whole answer
-- The voice now works like a conveyor belt: while he says one sentence, the next one is already being made, so there are no pauses between sentences
-- The first sentence is kept short so it's ready fast
-- The holographic voice effect is processed faster
-- Free PC brain: the AI model is loaded into memory when Jarvis starts, so the first question isn't slow
-- Turning the voice OFF now stops him mid-sentence
+- Uninstall the free video engine: Settings, Video AI, "UNINSTALL" (or say "uninstall the free video engine")
+- It removes everything it downloaded: the engine, PyTorch, the ~20 GB AI model and its download cache, and tells you how much space was freed
+- Your finished videos are kept, and you can reinstall it any time
+- Also cleans up a half-finished install that failed partway
